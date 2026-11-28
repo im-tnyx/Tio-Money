@@ -1,0 +1,135 @@
+name: Gate 2A.3 tag creation probe
+on:
+  push:
+    branches: [test/gate-2a3-tag-probe-run]
+    paths: [.github/gate-2a3/tag-probe.trigger]
+permissions: {}
+concurrency:
+  group: gate-2a3-tag-creation-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: >-
+      github.repository_id == '1462654174' && github.actor_id == '271889561' &&
+      github.run_attempt == '1' && github.ref == 'refs/heads/test/gate-2a3-tag-probe-run' &&
+      github.event.head_commit.message == 'test: activate disposable tag probe'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - name: Compare creation of disposable and protected tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from urllib.error import HTTPError, URLError
+          from urllib.parse import quote
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+          ROOT = 'https://api.github.com/repos/im-tnyx/Tio-Money/'
+          BRANCH = 'test/gate-2a3-tag-probe-run'
+          PROTECTED = 'gate-2a3-publisher-poc'
+          CONTROL = 'gate-2a3-publisher-poc-control'
+          SHA = '145f7fd415ba48555e79bb88cdfbe2b4b7c5915a'
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          opener = build_opener(NoRedirect())
+
+          def require(condition, reason):
+              if not condition:
+                  raise SystemExit(f'INCONCLUSIVE: {reason}')
+
+          def api(method, path, payload=None):
+              request = Request(ROOT + path, method=method,
+                  data=json.dumps(payload).encode() if payload is not None else None,
+                  headers={'Authorization': f'Bearer {os.environ["GH_TOKEN"]}',
+                           'Accept': 'application/vnd.github+json',
+                           'Content-Type': 'application/json'})
+              try:
+                  response = opener.open(request, timeout=15)
+              except HTTPError as error:
+                  response = error
+              except (URLError, TimeoutError):
+                  return 0, None, None
+              with response:
+                  try:
+                      body = json.loads(response.read())
+                  except (ValueError, OSError):
+                      return 0, None, response.headers.get('X-GitHub-Request-Id')
+                  return response.code, body, response.headers.get('X-GitHub-Request-Id')
+
+          def read(path):
+              status, body, _ = api('GET', path)
+              require(status == 200 and body is not None, f'GitHub read-back failed with HTTP {status}')
+              return body
+
+          def tag(name):
+              return api('GET', 'git/ref/tags/' + name)
+
+          def create(name):
+              return api('POST', 'git/refs', {'ref': f'refs/tags/{name}', 'sha': SHA})
+
+          def check_rule():
+              rule = read('rulesets/28285273')
+              require(rule.get('current_user_can_bypass') == 'never',
+                      'GitHub did not explicitly report no bypass for this token')
+              require(rule['id'] == 28285273 and rule['enforcement'] == 'active' and rule['target'] == 'tag'
+                      and rule['conditions']['ref_name'] == {'include': [f'refs/tags/{PROTECTED}'], 'exclude': []}
+                      and {'creation', 'update', 'deletion'} <= {item['type'] for item in rule['rules']},
+                      'The protected tag rule differs from the reviewed configuration')
+              return rule
+
+          branch = quote(BRANCH, safe='')
+          driver = read('branches/' + branch)
+          driver_rules = read('rules/branches/' + branch)
+          require(driver['protected'] and driver['commit']['sha'] == os.environ['GITHUB_SHA']
+                  and {'update', 'deletion', 'non_fast_forward'} <= {rule['type'] for rule in driver_rules},
+                  'The disposable driver is stale or lacks the required active protections')
+          listed = read('rulesets?includes_parents=true&per_page=100')
+          require(len(listed) < 100 and {rule['id'] for rule in listed
+                  if rule['target'] == 'tag' and rule['enforcement'] == 'active'} == {28285273},
+                  'The available rules do not establish that the control tag is unrestricted')
+          before = check_rule()
+          require(tag(PROTECTED)[0] == tag(CONTROL)[0] == 404, 'One or both fixture tags are not absent')
+
+          control_status, _, control_request = create(CONTROL)
+          require(control_status == 201, f'Control creation returned HTTP {control_status}')
+          status, body, _ = tag(CONTROL)
+          require(status == 200 and body['object']['type'] == 'commit' and body['object']['sha'] == SHA,
+                  'The control tag failed read-back at the pinned commit')
+          print(f'Control HTTP 201 and read-back verified at {SHA}, request ID {control_request}')
+          require(check_rule() == before, 'Ruleset changed after control creation')
+
+          denied, response, denial_request = create(PROTECTED)
+          after_status, _, lookup_request = tag(PROTECTED)
+          print(f'Protected creation HTTP {denied}, lookup HTTP {after_status}, '
+                f'request IDs {denial_request} and {lookup_request}')
+          if after_status == 200:
+              raise SystemExit('FAIL: protected tag exists. Stop and preserve evidence.')
+          require(after_status == 404, f'Protected tag lookup returned HTTP {after_status}')
+
+          response = response if isinstance(response, dict) else {}
+          messages = [str(response.get('message', ''))]
+          messages.extend(str(item.get('message', '')) for item in (response.get('errors') or [])
+                          if isinstance(item, dict))
+          detail = ' '.join(messages)
+          explicit = re.search(r'\bcannot create ref due to creations being restricted\b', detail, re.I)
+          require(denied in {403, 409, 422} and explicit,
+                  f'Protected creation returned HTTP {denied} without an explicit creation-rule rejection')
+          require(check_rule() == before, 'Ruleset changed during the negative request')
+
+          result = (f'PASS: control HTTP 201 at {SHA}, explicit protected creation rejection '
+                    f'(HTTP {denied}), protected lookup HTTP 404, bypass never for the job token.')
+          evidence = (f'{result}\nExplicit GitHub rejection matched: {explicit.group(0)}\n'
+                      f'GitHub request IDs: control={control_request}, denial={denial_request}, lookup={lookup_request}\n')
+          print(evidence)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+              summary.write(evidence)
+          PY
