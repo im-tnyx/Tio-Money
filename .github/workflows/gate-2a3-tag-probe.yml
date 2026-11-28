@@ -1,4 +1,4 @@
-name: Gate 2A.3 tag creation probe
+name: Gate 2A.3 Git HTTPS tag creation probe
 on:
   push:
     branches: [test/gate-2a3-tag-probe-run]
@@ -12,13 +12,13 @@ jobs:
     if: >-
       github.repository_id == '1462654174' && github.actor_id == '271889561' &&
       github.run_attempt == '1' && github.ref == 'refs/heads/test/gate-2a3-tag-probe-run' &&
-      github.event.head_commit.message == 'test: activate disposable tag probe'
+      github.event.head_commit.message == 'test: activate disposable Git HTTPS tag probe'
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     permissions:
       contents: write
     steps:
-      - name: Compare creation of disposable and protected tags
+      - name: Verify the control and capture GitHub's protected-tag rejection
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -26,14 +26,19 @@ jobs:
           import json
           import os
           import re
+          import subprocess
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
           from urllib.error import HTTPError, URLError
           from urllib.parse import quote
           from urllib.request import HTTPRedirectHandler, Request, build_opener
 
           ROOT = 'https://api.github.com/repos/im-tnyx/Tio-Money/'
+          REMOTE = 'https://github.com/im-tnyx/Tio-Money.git'
           BRANCH = 'test/gate-2a3-tag-probe-run'
           PROTECTED = 'gate-2a3-publisher-poc'
-          CONTROL = 'gate-2a3-publisher-poc-control'
+          ORIGINAL_CONTROL = 'gate-2a3-publisher-poc-control'
+          CONTROL = 'gate-2a3-publisher-poc-control-2'
           SHA = '145f7fd415ba48555e79bb88cdfbe2b4b7c5915a'
 
           class NoRedirect(HTTPRedirectHandler):
@@ -76,6 +81,70 @@ jobs:
           def create(name):
               return api('POST', 'git/refs', {'ref': f'refs/tags/{name}', 'sha': SHA})
 
+          def verify_control(name):
+              status, body, _ = tag(name)
+              expect = {'sha': SHA, 'type': 'commit'}
+              require(status == 200 and isinstance(body, dict)
+                      and body.get('ref') == f'refs/tags/{name}'
+                      and all(body.get('object', {}).get(key) == value for key, value in expect.items()),
+                      f'{name} failed read-back at the pinned commit')
+
+          def git_environment():
+              return {'PATH': os.environ['PATH'], 'LC_ALL': 'C', 'GIT_TERMINAL_PROMPT': '0',
+                      'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': os.devnull,
+                      'GIT_CONFIG_SYSTEM': os.devnull, 'GIT_TRACE': '0', 'GIT_TRACE_CURL': '0',
+                      'GIT_TRACE_PACKET': '0'}
+
+          def git(directory, environment, args):
+              command = ['git', '-c', 'http.followRedirects=false', '-c', 'credential.helper=', *args]
+              try:
+                  return subprocess.run(command, cwd=directory, env=environment, capture_output=True,
+                                        text=True, errors='replace', timeout=40, check=False)
+              except (OSError, subprocess.TimeoutExpired):
+                  return None
+
+          def prepare_git(directory):
+              environment = git_environment()
+              for args in (['init', '--bare', '--template='],
+                           ['fetch', '--no-tags', '--depth=1', '--no-recurse-submodules',
+                            REMOTE, 'refs/heads/test/gate-2a3-publisher-source']):
+                  result = git(directory, environment, args)
+                  require(result is not None and result.returncode == 0, f'Git {args[0]} did not complete')
+              fetched = git(directory, environment, ['rev-parse', '--verify', 'FETCH_HEAD^{commit}'])
+              require(fetched is not None and fetched.returncode == 0 and fetched.stdout.strip() == SHA,
+                      'Git HTTPS did not fetch the pinned publisher commit')
+              askpass = Path(directory) / 'askpass'
+              askpass.write_text(
+                  '#!/bin/sh\ncase "$1" in\n'
+                  '  Username*) printf "%s\\n" x-access-token ;;\n'
+                  '  Password*) printf "%s\\n" "${POC_PUSH_TOKEN:?}" ;;\n'
+                  '  *) exit 1 ;;\nesac\n', encoding='utf-8')
+              askpass.chmod(0o700)
+              return {**environment, 'GIT_ASKPASS': str(askpass), 'POC_PUSH_TOKEN': os.environ['GH_TOKEN']}
+
+          def rejection_details(result):
+              if result is None:
+                  return False, False, 'Git did not complete within the probe time limit'
+              output = result.stderr + '\n' + result.stdout
+              ref = re.escape(f'refs/tags/{PROTECTED}')
+              rules = re.search(r'^remote:\s*(?:error:\s*)?GH013:\s*Repository rule violations found for '
+                                + ref + r'\.?\s*$', output, re.I | re.M) is not None
+              rejected_ref = re.search(r'^!\t[^\t\n]+:' + ref + r'\t\[remote rejected\]',
+                                       result.stdout, re.M) is not None
+              creation = re.search(r'^remote:\s*(?:-\s*)?Cannot create ref due to creations being restricted'
+                                   r'\.?\s*$', output, re.I | re.M) is not None
+              reason = 'No recognized transport error'
+              for pattern, label in (
+                  (r'workflows permission|refusing to allow .*workflow', 'Git reported a workflow permission error'),
+                  (r'authentication failed|could not read (?:username|password)', 'Git reported an authentication error'),
+                  (r'permission.*denied|access.*denied|returned error: 403', 'Git reported a permission error'),
+                  (r'could not resolve|failed to connect|TLS|SSL', 'Git reported a network or TLS error'),
+              ):
+                  if re.search(pattern, output, re.I):
+                      reason = label
+                      break
+              return rules or rejected_ref, creation, reason
+
           def check_rule():
               rule = read('rulesets/28285273')
               require(rule.get('current_user_can_bypass') == 'never',
@@ -97,38 +166,44 @@ jobs:
                   if rule['target'] == 'tag' and rule['enforcement'] == 'active'} == {28285273},
                   'The available rules do not establish that the control tag is unrestricted')
           before = check_rule()
+          print('Bypass before control creation: never for the job token')
           require(tag(PROTECTED)[0] == tag(CONTROL)[0] == 404, 'One or both fixture tags are not absent')
+          verify_control(ORIGINAL_CONTROL)
+          print(f'Original control preserved at {SHA}')
 
-          control_status, _, control_request = create(CONTROL)
-          require(control_status == 201, f'Control creation returned HTTP {control_status}')
-          status, body, _ = tag(CONTROL)
-          require(status == 200 and body['object']['type'] == 'commit' and body['object']['sha'] == SHA,
-                  'The control tag failed read-back at the pinned commit')
-          print(f'Control HTTP 201 and read-back verified at {SHA}, request ID {control_request}')
-          require(check_rule() == before, 'Ruleset changed after control creation')
+          with TemporaryDirectory(prefix='tio-tag-probe-') as directory:
+              git_auth = prepare_git(directory)
+              control_status, _, control_request = create(CONTROL)
+              require(control_status == 201, f'Second control creation returned HTTP {control_status}')
+              verify_control(CONTROL)
+              print(f'Second control HTTP 201 and read-back verified at {SHA}, request ID {control_request}')
+              require(check_rule() == before, 'Ruleset changed after control creation')
+              require(tag(PROTECTED)[0] == 404, 'Protected tag was not absent immediately before Git push')
+              print('Bypass before protected Git push: never for the job token')
 
-          denied, response, denial_request = create(PROTECTED)
-          after_status, _, lookup_request = tag(PROTECTED)
-          print(f'Protected creation HTTP {denied}, lookup HTTP {after_status}, '
-                f'request IDs {denial_request} and {lookup_request}')
+              pushed = git(directory, git_auth, ['push', '--porcelain', REMOTE, f'{SHA}:refs/tags/{PROTECTED}'])
+              after_status, _, lookup_request = tag(PROTECTED)
+              print(f'Authenticated protected-tag lookup HTTP {after_status}, request ID {lookup_request}')
+              require(check_rule() == before, 'Ruleset changed during the protected Git push')
+              print('Bypass after protected Git push: never for the job token')
+
           if after_status == 200:
               raise SystemExit('FAIL: protected tag exists. Stop and preserve evidence.')
           require(after_status == 404, f'Protected tag lookup returned HTTP {after_status}')
+          exact_ref, creation_rule, transport = rejection_details(pushed)
+          exit_code = pushed.returncode if pushed is not None else 'unavailable'
+          print(f'Git HTTPS exit {exit_code}, exact-ref rejection={exact_ref}, '
+                f'explicit creation restriction={creation_rule}. {transport}')
+          require(pushed is not None and pushed.returncode != 0 and exact_ref and creation_rule,
+                  'Git HTTPS did not report an explicit creation-rule rejection for the exact protected ref')
+          verify_control(ORIGINAL_CONTROL)
+          verify_control(CONTROL)
 
-          response = response if isinstance(response, dict) else {}
-          messages = [str(response.get('message', ''))]
-          messages.extend(str(item.get('message', '')) for item in (response.get('errors') or [])
-                          if isinstance(item, dict))
-          detail = ' '.join(messages)
-          explicit = re.search(r'\bcannot create ref due to creations being restricted\b', detail, re.I)
-          require(denied in {403, 409, 422} and explicit,
-                  f'Protected creation returned HTTP {denied} without an explicit creation-rule rejection')
-          require(check_rule() == before, 'Ruleset changed during the negative request')
-
-          result = (f'PASS: control HTTP 201 at {SHA}, explicit protected creation rejection '
-                    f'(HTTP {denied}), protected lookup HTTP 404, bypass never for the job token.')
-          evidence = (f'{result}\nExplicit GitHub rejection matched: {explicit.group(0)}\n'
-                      f'GitHub request IDs: control={control_request}, denial={denial_request}, lookup={lookup_request}\n')
+          evidence = (f'PASS: second control HTTP 201 at {SHA}.\n'
+                      f'GitHub rejected refs/tags/{PROTECTED}.\n'
+                      'Cannot create ref due to creations being restricted.\n'
+                      'Protected lookup HTTP 404 and bypass never before and after the attempt.\n'
+                      f'GitHub request IDs: control={control_request}, lookup={lookup_request}\n')
           print(evidence)
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
               summary.write(evidence)

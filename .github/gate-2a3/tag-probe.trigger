@@ -1,1 +1,1 @@
-Gate 2A.3 disposable negative tag creation probe.
+Gate 2A.3 one-shot Git HTTPS negative creation probe.
