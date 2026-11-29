@@ -16,7 +16,7 @@ jobs:
       - name: Verify deletion event
         if: github.event.deleted
         run: |
-          python3 - <<'PY'
+          python3 -I -S - <<'PY'
           import json
           import os
           with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as stream:
@@ -36,4 +36,4 @@ jobs:
         if: "!github.event.deleted"
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/security/attribution_guard.py branch
+        run: python3 -I -S scripts/security/attribution_guard.py branch

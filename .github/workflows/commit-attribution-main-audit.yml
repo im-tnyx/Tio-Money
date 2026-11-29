@@ -27,5 +27,4 @@ jobs:
       - name: Verify exact landed commits, merge actors and authorizations
         env:
           GH_TOKEN: ${{ github.token }}
-          ATTRIBUTION_POLICY_EPOCH: ${{ vars.ATTRIBUTION_POLICY_EPOCH }}
-        run: python3 scripts/security/attribution_guard.py audit
+        run: python3 -I -S scripts/security/attribution_guard.py audit

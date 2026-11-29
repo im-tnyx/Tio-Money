@@ -10,31 +10,27 @@ import subprocess
 import sys
 import textwrap
 import time
+import types
 from datetime import datetime, timezone
 from pathlib import Path
-
-import attribution_guard as guard
 
 APP_ID = 5032971
 CHECK = "Commit attribution guard"
 SHADOW_CHECK = "Commit attribution guard (shadow)"
-TAG = re.compile(r"attribution-publisher-v[1-9][0-9]{0,8}\Z")
-EPOCH = re.compile(r"[a-z0-9.-]{1,50}\Z")
-TRIGGERS = {"pull_request_target", "push", "workflow_dispatch"}
-PUBLISHER_SOURCES = {"push", "workflow_dispatch"}
+JOURNAL = "Attribution / publisher journal"
+TRIGGERS = {"pull_request_target", "workflow_run", "workflow_dispatch"}
 ROOT = Path(__file__).resolve().parent
 
 
-def checked_release(release):
-    guard.require(isinstance(release, dict) and set(release) == {
-        "tag", "epoch", "dispatcher_blob", "audit_anchor", "installation_id", "mode",
-    }, "incomplete-release-manifest")
-    guard.require(TAG.fullmatch(release["tag"]) and EPOCH.fullmatch(release["epoch"]), "invalid-release")
-    guard.require(release["mode"] in {"shadow", "enforced"}, "invalid-release-mode")
-    guard.sha(release["dispatcher_blob"])
-    guard.sha(release["audit_anchor"])
-    guard.positive(release["installation_id"])
-    return dict(sorted(release.items()))
+def load_guard():
+    source = ROOT / "attribution_guard.py"
+    module = types.ModuleType("attribution_guard")
+    module.__file__ = str(source)
+    exec(compile(source.read_bytes(), str(source), "exec"), module.__dict__)
+    return module
+
+
+guard = load_guard()
 
 
 def require_publisher(api, release):
@@ -55,6 +51,9 @@ def require_publisher(api, release):
     guard.require(tree.get("truncated") is False and leaves == [
         (guard.PUBLISHER_WORKFLOW, "blob", "100644")
     ], "unexpected-publisher-tree")
+    active = guard.live_release(api, release)
+    guard.require(oid == active[1], "retired-publisher-tag")
+    return active
 
 
 def dispatcher_evidence(api, release, source, source_sha, *, wait=False):
@@ -69,7 +68,7 @@ def dispatcher_evidence(api, release, source, source_sha, *, wait=False):
     registered = api.get("actions/workflows/commit-attribution-guard.yml")
     guard.require(
         run.get("id") == source and run.get("status") == "completed" and run.get("conclusion") == "success"
-        and run.get("run_attempt") == 1 and run.get("event") in PUBLISHER_SOURCES
+        and run.get("run_attempt") == 1 and run.get("event") == "workflow_dispatch"
         and (run.get("repository") or {}).get("id") == guard.REPOSITORY_ID
         and (run.get("head_repository") or {}).get("id") == guard.REPOSITORY_ID
         and run.get("workflow_id") == registered.get("id") and registered.get("path") == guard.GUARD_WORKFLOW
@@ -141,27 +140,60 @@ def exact_checks(api, oid, name):
     return rows
 
 
-def audit_is_current(api, release, base):
-    if release["mode"] == "shadow" or base == release["audit_anchor"]:
-        return
-    rows = exact_checks(api, base, guard.AUDIT_CONTEXT)
-    guard.require(len(rows) == 1, "missing-or-ambiguous-base-audit")
-    row = rows[0]
-    prefix = re.escape(f"https://github.com/{guard.REPOSITORY}/actions/runs/")
-    link = re.fullmatch(prefix + r"([1-9][0-9]*)(?:/job/[1-9][0-9]*)?", row.get("details_url") or "")
+def audit_run(api, run_id, oid):
+    run = api.get(f"actions/runs/{guard.positive(run_id)}")
+    registered = api.get("actions/workflows/commit-attribution-main-audit.yml")
     guard.require(
-        (row.get("app") or {}).get("id") == guard.GITHUB_ACTIONS_ID and row.get("status") == "completed"
-        and row.get("conclusion") == "success" and link, "missing-or-stale-base-audit",
-    )
-    run = api.get(f"actions/runs/{int(link[1])}")
-    guard.require(
-        run.get("head_sha") == base and run.get("head_branch") == "main" and run.get("event") == "push"
-        and run.get("status") == "completed" and run.get("conclusion") == "success"
+        run.get("id") == run_id and run.get("head_sha") == oid and run.get("head_branch") == "main"
+        and run.get("event") == "push" and run.get("status") == "completed" and run.get("conclusion") == "success"
         and (run.get("repository") or {}).get("id") == guard.REPOSITORY_ID
         and (run.get("head_repository") or {}).get("id") == guard.REPOSITORY_ID
+        and run.get("workflow_id") == registered.get("id") and registered.get("path") == guard.AUDIT_WORKFLOW
         and (run.get("path") or "").split("@", 1)[0] == guard.AUDIT_WORKFLOW,
-        "untrusted-base-audit",
+        "untrusted-main-audit-run",
     )
+    return guard.positive(run.get("run_attempt"))
+
+
+def audit_proof(api, oid):
+    rows = exact_checks(api, oid, guard.AUDIT_CONTEXT)
+    guard.require(bool(rows), "missing-main-audit")
+    prefix = re.escape(f"https://github.com/{guard.REPOSITORY}/actions/runs/")
+    links = [re.fullmatch(prefix + r"([1-9][0-9]*)/job/([1-9][0-9]*)", row.get("details_url") or "") for row in rows]
+    guard.require(
+        all(links) and all((row.get("app") or {}).get("id") == guard.GITHUB_ACTIONS_ID for row in rows)
+        and len({link[1] for link in links}) == 1, "ambiguous-main-audit-source",
+    )
+    run_id = int(links[0][1])
+    attempt = audit_run(api, run_id, oid)
+    jobs, _ = api.pages(f"actions/runs/{run_id}/attempts/{attempt}/jobs", key="jobs")
+    selected = [job for job in jobs if job.get("name") == guard.AUDIT_CONTEXT]
+    guard.require(len(selected) == 1, "missing-current-main-audit-job")
+    job = selected[0]
+    matching = [row for row, link in zip(rows, links) if int(link[2]) == job.get("id")]
+    guard.require(
+        len(matching) == 1 and job.get("run_id") == run_id and job.get("head_sha") == oid
+        and job.get("status") == "completed" and job.get("conclusion") == "success"
+        and matching[0].get("status") == "completed" and matching[0].get("conclusion") == "success",
+        "failed-or-unconfirmed-main-audit",
+    )
+    return [oid, run_id, attempt, matching[0]["id"]]
+
+
+def audit_is_current(api, release, base):
+    if release["mode"] == "shadow":
+        return []
+    anchor = release["audit_anchor"]
+    current, chain, seen = base, [], set()
+    while current != anchor:
+        guard.require(len(chain) < 1000 and current not in seen, "unverified-audit-continuity")
+        seen.add(current)
+        chain.append(audit_proof(api, current))
+        commit = api.get("git/commits/" + current)
+        guard.require(commit.get("sha") == current and len(commit.get("parents", [])) == 1,
+                      "audit-cutover-anchor-unreachable")
+        current = guard.sha(commit["parents"][0].get("sha"))
+    return chain
 
 
 def candidate_decision(api, release, base, pr):
@@ -188,7 +220,7 @@ def decisions(api, release):
     base, prs = active_prs(api)
     by_sha = {}
     try:
-        audit_is_current(api, release, base)
+        audit_chain = audit_is_current(api, release, base)
         audit_error = None
     except guard.EvidenceError as exc:
         audit_error = str(exc)
@@ -198,7 +230,7 @@ def decisions(api, release):
         try:
             guard.require(audit_error is None, audit_error)
             evidence = candidate_decision(api, release, base, pr)
-            verdict = {"result": "success", "evidence": evidence}
+            verdict = {"result": "success", "evidence": evidence, "audit": guard.digest(audit_chain)}
         except guard.EvidenceError as exc:
             verdict = {"result": "failure", "reason": str(exc)}
         by_sha.setdefault(pr["sha"], []).append({"pr": pr, **verdict})
@@ -216,9 +248,9 @@ def conclusion_for(records):
     return "success" if valid else "failure"
 
 
-def wanted(release, base, oid, records):
+def wanted(active, base, oid, records):
     identity = {
-        "repository": guard.REPOSITORY_ID, "release": release, "base": base, "evaluated_sha": oid,
+        "repository": guard.REPOSITORY_ID, "active_release": active, "base": base, "evaluated_sha": oid,
         "records": records,
     }
     return "rfc92-v1:" + guard.digest(identity), conclusion_for(records)
@@ -237,7 +269,19 @@ def matches(row, marker, conclusion):
     )
 
 
-def reconcile(api, oid, name, marker, conclusion, still_current):
+def put_check(api, oid, name, row, payload):
+    try:
+        if row:
+            api.repo("PATCH", f"check-runs/{row['id']}", payload)
+        else:
+            api.repo("POST", "check-runs", {**payload, "head_sha": oid})
+    except guard.EvidenceError:
+        # A timed-out create or patch can already have committed. The caller verifies read-back.
+        pass
+    return check_state(api, oid, name)
+
+
+def reconcile(api, oid, name, marker, conclusion, still_current, *, still_active=lambda: None):
     row = check_state(api, oid, name)
     still_current()
     if matches(row, marker, conclusion):
@@ -246,33 +290,98 @@ def reconcile(api, oid, name, marker, conclusion, still_current):
         "name": name, "status": "completed", "conclusion": conclusion, "external_id": marker,
         "output": {"title": "Commit attribution", "summary": f"Policy verdict: {conclusion}."},
     }
-    try:
-        if row:
-            api.repo("PATCH", f"check-runs/{row['id']}", payload)
-        else:
-            api.repo("POST", "check-runs", {**payload, "head_sha": oid})
-    except guard.EvidenceError:
-        # Resolve an uncertain response through the same canonical record. Never blindly retry a write.
-        pass
-    observed = check_state(api, oid, name)
+    observed = put_check(api, oid, name, row, payload)
     guard.require(matches(observed, marker, conclusion), "unconfirmed-check-write")
     if conclusion == "success":
         try:
             still_current()
         except guard.EvidenceError:
+            still_active()
             invalidated = "invalidated:" + marker
-            try:
-                api.repo("PATCH", f"check-runs/{observed['id']}", {
-                    **payload, "external_id": invalidated, "conclusion": "failure",
-                    "output": {"title": "Commit attribution", "summary": "Evidence changed during publication."},
-                })
-            except guard.EvidenceError:
-                pass
-            guard.require(matches(check_state(api, oid, name), invalidated, "failure"),
+            red = put_check(api, oid, name, observed, {
+                **payload, "external_id": invalidated, "conclusion": "failure",
+                "output": {"title": "Commit attribution", "summary": "Evidence changed during publication."},
+            })
+            guard.require(matches(red, invalidated, "failure"),
                           "possibly-stale-success-requires-merge-hold")
             raise guard.EvidenceError("success-invalidated-after-write") from None
     print(f"Reconciled check {observed['id']} at {oid}: {conclusion}")
     return observed["id"]
+
+
+def journal_name(name):
+    return JOURNAL + (" (shadow)" if name == SHADOW_CHECK else "")
+
+
+def journal_state(api, name):
+    row = check_state(api, guard.BASELINE, journal_name(name))
+    if row is None:
+        return None, set()
+    try:
+        values = json.loads((row.get("output") or {})["text"])
+        guard.require(isinstance(values, list) and len(values) <= 1000, "invalid-publisher-journal")
+        ids = {guard.sha(value) for value in values}
+        guard.require(values == sorted(ids) and matches(row, "rfc92-journal:" + guard.digest(values), "success"),
+                      "invalid-publisher-journal")
+        return row, ids
+    except (KeyError, TypeError, ValueError):
+        raise guard.EvidenceError("invalid-publisher-journal") from None
+
+
+def persist_journal(api, name, row, ids, still_current):
+    values = sorted(ids)
+    guard.require(len(values) <= 1000, "publisher-journal-capacity-exceeded")
+    marker = "rfc92-journal:" + guard.digest(values)
+    still_current()
+    if matches(row, marker, "success"):
+        return row
+    observed = put_check(api, guard.BASELINE, journal_name(name), row, {
+        "name": journal_name(name), "external_id": marker, "status": "completed", "conclusion": "success",
+        "output": {"title": "Publisher reconciliation journal", "summary": "Internal publication inventory.",
+                   "text": json.dumps(values, separators=(",", ":"))},
+    })
+    guard.require(matches(observed, marker, "success")
+                  and (observed.get("output") or {}).get("text") == json.dumps(values, separators=(",", ":")),
+                  "unconfirmed-publisher-journal-write")
+    return observed
+
+
+def publish_snapshot(api, active, state, still_current, still_active):
+    release = active[2]
+    base, _, by_sha = state
+    name = SHADOW_CHECK if release["mode"] == "shadow" else CHECK
+    journal, tracked = journal_state(api, name)
+    settled = set()
+    unresolved = set()
+    # Remove orphaned successes and apply explicit failures before allowing a new success.
+    for oid in sorted(tracked - by_sha.keys()):
+        still_current()
+        row = check_state(api, oid, name)
+        if row is None:
+            # The previous write can be ambiguous. Remember it for a later reconciliation.
+            unresolved.add(oid)
+            continue
+        marker = "rfc92-removed:" + guard.digest([guard.REPOSITORY_ID, name, oid])
+        reconcile(api, oid, name, marker, "failure", still_current, still_active=still_active)
+        settled.add(oid)
+    successes = {}
+    for oid, records in sorted(by_sha.items()):
+        marker, outcome = wanted(active, base, oid, records)
+        if outcome == "success":
+            successes[oid] = marker
+        else:
+            reconcile(api, oid, name, marker, outcome, still_current, still_active=still_active)
+            settled.add(oid)
+    retained = tracked - settled
+    if unresolved:
+        if retained != tracked:
+            persist_journal(api, name, journal, retained, still_current)
+        raise guard.EvidenceError("unconfirmed-removed-candidate")
+    pending = retained | successes.keys()
+    if pending != tracked:
+        persist_journal(api, name, journal, pending, still_current)
+    for oid, marker in successes.items():
+        reconcile(api, oid, name, marker, "success", still_current, still_active=still_active)
 
 
 def b64(data):
@@ -322,44 +431,62 @@ def dispatch(api):
     commit = guard.sha(os.environ.get("GITHUB_WORKFLOW_SHA"))
     main = api.get("branches/main")
     guard.require(main.get("protected") is True and main["commit"]["sha"] == commit, "untrusted-dispatch-source")
-    if event == "pull_request_target":
+    active = guard.live_release(api)
+    if event in {"pull_request_target", "workflow_run"}:
+        if event == "workflow_run":
+            with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as stream:
+                audit_run_id = guard.positive(json.load(stream)["workflow_run"].get("id"))
+            guard.require(audit_proof(api, commit)[1] == audit_run_id, "unexpected-audit-completion")
         # Normalize to a protected-main workflow_dispatch run before requesting a candidate verdict.
+        guard.require(guard.live_release(api) == active, "release-control-changed")
         api.repo("POST", "actions/workflows/commit-attribution-guard.yml/dispatches", {"ref": "main"})
         return
-    tag = os.environ.get("ATTRIBUTION_PUBLISHER_TAG") or ""
-    pinned = guard.sha(os.environ.get("ATTRIBUTION_PUBLISHER_SHA"))
-    guard.require(TAG.fullmatch(tag), "invalid-dispatch-tag")
-    ref = api.get("git/ref/tags/" + tag).get("object") or {}
-    guard.require(ref.get("type") == "commit" and ref.get("sha") == pinned, "untrusted-dispatch-ref")
+    tag = active[2]["tag"]
+    blob = api.get("contents/" + guard.GUARD_WORKFLOW + "?ref=" + commit)
+    guard.require(blob.get("sha") == active[2]["dispatcher_blob"], "unexpected-dispatcher-workflow-blob")
     number = guard.positive(int(os.environ["GITHUB_RUN_ID"]))
+    guard.require(guard.live_release(api) == active, "release-control-changed")
     api.repo("POST", "actions/workflows/commit-attribution-publisher.yml/dispatches", {
         "ref": tag, "inputs": {"source_run": str(number), "source_sha": commit},
     })
 
 
-def bundled(release, operation):
-    sources = b"\0".join((ROOT / name).read_bytes() for name in ("attribution_guard.py", "attribution_publisher.py"))
-    compressed = base64.b64encode(lzma.compress(sources, preset=9)).decode("ascii")
+def packed_source(name):
+    compressed = base64.b64encode(lzma.compress((ROOT / name).read_bytes(), preset=9)).decode("ascii")
     packed = "\n".join("    " + repr(line) for line in textwrap.wrap(compressed, 96))
     return "\n".join((
-        "import base64, lzma, sys, types",
+        "import base64, lzma, os",
+        "from pathlib import Path",
         f"packed = (\n{packed}\n)",
-        "guard_source, publisher_source = lzma.decompress(base64.b64decode(packed, validate=True)).split(b'\\0')",
-        'guard_module = types.ModuleType("attribution_guard")',
-        'guard_module.__file__ = "attribution_guard.py"',
-        'sys.modules["attribution_guard"] = guard_module',
-        "exec(compile(guard_source, guard_module.__file__, 'exec'), guard_module.__dict__)",
-        'publisher_module = types.ModuleType("attribution_publisher")',
-        'publisher_module.__file__ = "attribution_publisher.py"',
-        "exec(compile(publisher_source, publisher_module.__file__, 'exec'), publisher_module.__dict__)",
-        f"publisher_module.run_release({release!r}, {operation!r})",
+        'root = Path(os.environ["RUNNER_TEMP"]) / "tio-rfc92-publisher"',
+        "root.mkdir(mode=0o700, exist_ok=True)",
+        f"with (root / {name!r}).open('xb') as stream:",
+        "    stream.write(lzma.decompress(base64.b64decode(packed, validate=True)))",
+    ))
+
+
+def bundled(release, operation):
+    return "\n".join((
+        "import os, types",
+        "from pathlib import Path",
+        'source = Path(os.environ["RUNNER_TEMP"]) / "tio-rfc92-publisher" / "attribution_publisher.py"',
+        'publisher = types.ModuleType("attribution_publisher")',
+        "publisher.__file__ = str(source)",
+        "exec(compile(source.read_bytes(), str(source), 'exec'), publisher.__dict__)",
+        f"publisher.run_release({release!r}, {operation!r})",
     ))
 
 
 def render(release):
-    release = checked_release(release)
+    release = guard.checked_release(release)
     template = (ROOT / "attribution-publisher.yml.in").read_text(encoding="utf-8")
     template = template.replace("@TAG@", release["tag"])
+    for label, file in (("GUARD_SOURCE", "attribution_guard.py"), ("PUBLISHER_SOURCE", "attribution_publisher.py")):
+        marker = "          @" + label + "@"
+        guard.require(template.count(marker) == 2, "invalid-release-template")
+        source = packed_source(file)
+        guard.require(len(source.encode()) < 20_000, "bundled-workflow-step-too-large")
+        template = template.replace(marker, "\n".join("          " + row for row in source.splitlines()))
     for op in ("validate", "publish"):
         marker = "          @" + op.upper() + "@"
         guard.require(template.count(marker) == 1, "invalid-release-template")
@@ -371,35 +498,34 @@ def render(release):
 
 def run_release(release, operation):
     try:
-        release = checked_release(release)
+        release = guard.checked_release(release)
         api = guard.GitHub(os.environ.get("GH_TOKEN"))
-        require_publisher(api, release)
+        active = require_publisher(api, release)
         raw = os.environ.get("SOURCE_RUN") or ""
         guard.require(re.fullmatch(r"[1-9][0-9]{0,17}", raw), "invalid-source-run")
         source = int(raw)
         source_sha = guard.sha(os.environ.get("SOURCE_SHA"))
         dispatcher_evidence(api, release, source, source_sha, wait=(operation == "validate"))
         state = decisions(api, release)
-        base, prs, by_sha = state
-        snapshot = guard.digest(state)
+        snapshot = guard.digest([active, state])
+        def still_active():
+            guard.require(guard.live_release(api, release) == active, "release-control-changed")
+
+        still_active()
         if operation == "validate":
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
                 output.write(f"digest={snapshot}\n")
             return
         guard.require(operation == "publish" and snapshot == os.environ.get("VALIDATION_DIGEST"),
                       "validation-snapshot-changed")
-        if not by_sha:
-            return
         app = app_token(os.environ.pop("ATTRIBUTION_APP_PEM", None), release)
-        name = SHADOW_CHECK if release["mode"] == "shadow" else CHECK
 
         def still_current():
-            require_publisher(api, release)
+            still_active()
             guard.require(decisions(api, release) == state, "changed-candidates-before-write")
+            still_active()
 
-        for oid, records in sorted(by_sha.items()):
-            marker, outcome = wanted(release, base, oid, records)
-            reconcile(app, oid, name, marker, outcome, still_current)
+        publish_snapshot(app, active, state, still_current, still_active)
     except guard.EvidenceError as exc:
         sys.exit(f"Publisher blocked ({exc})")
     except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
@@ -407,7 +533,8 @@ def run_release(release, operation):
 
 
 def preflight(api, release, number, message):
-    release = checked_release(release)
+    release = guard.checked_release(release)
+    active = guard.live_release(api, release)
     guard.require(release["mode"] == "enforced", "non-enforcing-release")
     state = decisions(api, release)
     base, prs, by_sha = state
@@ -415,7 +542,10 @@ def preflight(api, release, number, message):
     guard.require(len(selected) == 1 and selected[0]["draft"] is False, "missing-ready-pr")
     pr = selected[0]
     guard.require(pr["sha"] in by_sha, "missing-merge-candidate")
-    marker, result = wanted(release, base, pr["sha"], by_sha[pr["sha"]])
+    journal, tracked = journal_state(api, CHECK)
+    guard.require(journal is not None and pr["sha"] in tracked and not (tracked - by_sha.keys()),
+                  "unresolved-publisher-journal")
+    marker, result = wanted(active, base, pr["sha"], by_sha[pr["sha"]])
     guard.require(result == "success" and matches(check_state(api, pr["sha"], CHECK), marker, result),
                   "missing-current-trusted-success")
     detail = api.get(f"pulls/{number}")
@@ -446,7 +576,9 @@ def preflight(api, release, number, message):
     }, datetime.now(timezone.utc))
     guard.require(decisions(api, release) == state, "pr-changed-after-preflight")
     guard.require(matches(check_state(api, pr["sha"], CHECK), marker, "success"), "check-changed-after-preflight")
+    guard.require(journal_state(api, CHECK) == (journal, tracked), "journal-changed-after-preflight")
     require_resolved_threads(api, number)
+    guard.require(guard.live_release(api, release) == active, "release-control-changed")
     return {"pr": number, "base": base, "head": pr["head"], "checked_sha": pr["sha"], "receipt": receipt_id}
 
 

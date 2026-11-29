@@ -1,6 +1,10 @@
+import base64
+import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import textwrap
 import unittest
 from pathlib import Path
@@ -8,16 +12,17 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "security"))
-import attribution_guard as guard
 import attribution_publisher as publisher
 
+guard = publisher.guard
 BASE, HEAD, CANDIDATE, TREE = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 MANIFEST = {"tag": "attribution-publisher-v1", "epoch": "v1", "dispatcher_blob": "e" * 40,
             "audit_anchor": BASE, "installation_id": 27, "mode": "shadow"}
 PR = {"pr": 12, "head": HEAD, "head_repo": guard.REPOSITORY_ID, "base": BASE,
       "sha": CANDIDATE, "parent": BASE, "tree": TREE, "draft": False}
 RECORD = {"pr": PR, "result": "success", "evidence": {"commits": [HEAD], "guard_delta": None}}
-MARKER, _ = publisher.wanted(MANIFEST, BASE, CANDIDATE, [RECORD])
+ACTIVE = ("f" * 40, HEAD, MANIFEST)
+MARKER, _ = publisher.wanted(ACTIVE, BASE, CANDIDATE, [RECORD])
 
 
 def check(marker=MARKER, result="success", source=publisher.APP_ID):
@@ -39,16 +44,35 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(publish.count("secrets.ATTRIBUTION_APP_PEM"), 1)
         self.assertNotIn("uses: actions/checkout", rendered)
         self.assertNotIn("actions: write", rendered)
-        bodies = re.findall(r"python3 - <<'PY'\n(.*?)\n          PY", rendered, flags=re.S)
-        self.assertEqual(len(bodies), 2)
-        for body in bodies:
-            source = textwrap.dedent(body)
-            self.assertLess(len(source.encode()), 20_000)
-            compile(source, "publisher-release", "exec")
-            with patch.dict(sys.modules):
-                scope = {}
-                exec(compile(source.rsplit("\n", 1)[0], "publisher-build", "exec"), scope)
-                self.assertTrue(callable(scope["publisher_module"].run_release))
+        bodies = re.findall(r"python3 -I -S - <<'PY'\n(.*?)\n          PY", rendered, flags=re.S)
+        self.assertEqual(len(bodies), 6)
+        for index in (0, 3):
+            with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"RUNNER_TEMP": root}):
+                for body in bodies[index:index + 3]:
+                    source = textwrap.dedent(body)
+                    self.assertLess(len(source.encode()), 20_000)
+                    compile(source, "publisher-release", "exec")
+                    with patch.dict(sys.modules):
+                        scope = {}
+                        final = "publisher.run_release(" in source
+                        program = source.rsplit("\n", 1)[0] if final else source
+                        exec(compile(program, "publisher-build", "exec"), scope)
+                        if final:
+                            self.assertTrue(callable(scope["publisher"].run_release))
+                for name in ("attribution_guard.py", "attribution_publisher.py"):
+                    self.assertEqual(Path(root, "tio-rfc92-publisher", name).read_bytes(),
+                                     (ROOT / "scripts" / "security" / name).read_bytes())
+
+    def test_isolated_entrypoint_ignores_checkout_and_user_import_shadowing(self):
+        with tempfile.TemporaryDirectory() as root:
+            for name in ("attribution_guard.py", "attribution_publisher.py"):
+                Path(root, name).write_bytes((ROOT / "scripts" / "security" / name).read_bytes())
+            for name in ("json.py", "sitecustomize.py", "usercustomize.py"):
+                Path(root, name).write_text("raise RuntimeError('unexpected repository import')\n", encoding="utf-8")
+            result = subprocess.run([sys.executable, "-I", "-S", "attribution_publisher.py", "--help"],
+                                    cwd=root, env={**os.environ, "PYTHONPATH": root}, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("preflight", result.stdout)
 
     def test_main_registration_inert_and_other_workflows_secretless(self):
         main = (ROOT / guard.PUBLISHER_WORKFLOW).read_text(encoding="utf-8")
@@ -59,6 +83,9 @@ class ReleaseTests(unittest.TestCase):
         push = (ROOT / ".github/workflows/commit-attribution-push.yml").read_text(encoding="utf-8")
         audit = (ROOT / guard.AUDIT_WORKFLOW).read_text(encoding="utf-8")
         self.assertIn("ATTRIBUTION_DISPATCH_ENABLED == 'true'", launch)
+        self.assertIn("workflow_run:", launch)
+        self.assertIn("github.event.workflow_run.conclusion == 'success'", launch)
+        self.assertNotIn("\n  push:", launch)
         self.assertIn("ref: ${{ github.workflow_sha }}", launch)
         self.assertEqual(launch.count("actions: write"), 1)
         for workflow in (push, launch, audit):
@@ -83,8 +110,14 @@ class ReleaseTests(unittest.TestCase):
         api.get.side_effect = [{"object": {"type": "commit", "sha": HEAD}}, {"sha": HEAD, "tree": {"sha": TREE}},
                                {"truncated": False, "tree": [{"path": guard.PUBLISHER_WORKFLOW,
                                                              "type": "blob", "mode": "100644"}]}]
-        with patch.dict(os.environ, env, clear=True):
+        with patch.dict(os.environ, env, clear=True), patch.object(guard, "live_release", return_value=ACTIVE):
             publisher.require_publisher(api, MANIFEST)
+        with patch.dict(os.environ, env, clear=True), patch.object(guard, "live_release", return_value=(BASE, TREE, MANIFEST)):
+            api.get.side_effect = [{"object": {"type": "commit", "sha": HEAD}}, {"sha": HEAD, "tree": {"sha": TREE}},
+                                   {"truncated": False, "tree": [{"path": guard.PUBLISHER_WORKFLOW,
+                                                                 "type": "blob", "mode": "100644"}]}]
+            with self.assertRaisesRegex(guard.EvidenceError, "retired-publisher-tag"):
+                publisher.require_publisher(api, MANIFEST)
         for name, value in (("GITHUB_REF", "refs/heads/main"), ("GITHUB_RUN_ATTEMPT", "2"),
                             ("GITHUB_EVENT_NAME", "pull_request_target"), ("GITHUB_REPOSITORY_ID", "9"),
                             ("GITHUB_WORKFLOW_SHA", BASE)):
@@ -118,12 +151,14 @@ class ReleaseTests(unittest.TestCase):
                "GITHUB_WORKFLOW_SHA": BASE, "GITHUB_RUN_ID": "29",
                "ATTRIBUTION_PUBLISHER_TAG": MANIFEST["tag"], "ATTRIBUTION_PUBLISHER_SHA": HEAD}
         api.get.return_value = branch
-        with patch.dict(os.environ, env, clear=True):
+        with patch.dict(os.environ, env, clear=True), patch.object(guard, "live_release", return_value=ACTIVE):
             publisher.dispatch(api)
         api.repo.assert_called_once_with("POST", "actions/workflows/commit-attribution-guard.yml/dispatches", {"ref": "main"})
         api.reset_mock()
-        api.get.side_effect = [branch, {"object": {"type": "commit", "sha": HEAD}}]
-        with patch.dict(os.environ, dict(env, GITHUB_EVENT_NAME="workflow_dispatch"), clear=True):
+        api.get.side_effect = [branch, {"sha": MANIFEST["dispatcher_blob"]}]
+        with patch.dict(os.environ, dict(env, GITHUB_EVENT_NAME="workflow_dispatch"), clear=True), patch.object(
+            guard, "live_release", return_value=ACTIVE
+        ):
             publisher.dispatch(api)
         api.repo.assert_called_once_with("POST", "actions/workflows/commit-attribution-publisher.yml/dispatches", {
             "ref": MANIFEST["tag"], "inputs": {"source_run": "29", "source_sha": BASE},
@@ -145,6 +180,60 @@ class ReleaseTests(unittest.TestCase):
             "repository_ids": [guard.REPOSITORY_ID], "permissions": {"checks": "write"},
         })
 
+    def test_successful_current_main_audit_wakes_reconciliation(self):
+        api = Mock()
+        api.get.return_value = {"protected": True, "commit": {"sha": BASE}}
+        env = {"GITHUB_REPOSITORY_ID": str(guard.REPOSITORY_ID), "GITHUB_REF": "refs/heads/main",
+               "GITHUB_RUN_ATTEMPT": "1", "GITHUB_EVENT_NAME": "workflow_run", "GITHUB_WORKFLOW_SHA": BASE}
+        with tempfile.TemporaryDirectory() as root:
+            event = Path(root, "event.json")
+            event.write_text(json.dumps({"workflow_run": {"id": 55}}), encoding="utf-8")
+            with patch.dict(os.environ, dict(env, GITHUB_EVENT_PATH=str(event)), clear=True), patch.object(
+                guard, "live_release", return_value=ACTIVE
+            ), patch.object(publisher, "audit_proof", return_value=[BASE, 55, 1, 92]) as proof:
+                publisher.dispatch(api)
+                proof.assert_called_once_with(api, BASE)
+                api.repo.assert_called_once_with("POST", "actions/workflows/commit-attribution-guard.yml/dispatches",
+                                                 {"ref": "main"})
+                api.reset_mock()
+                proof.return_value = [BASE, 51, 1, 92]
+                with self.assertRaisesRegex(guard.EvidenceError, "unexpected-audit-completion"):
+                    publisher.dispatch(api)
+                api.repo.assert_not_called()
+
+    def test_active_release_rejects_wrong_epoch_pin_and_frozen_or_disabled_state(self):
+        api = Mock()
+        record = {"schema": 1, "enabled": True, "frozen": False, "tag_sha": HEAD, "release": MANIFEST}
+
+        def get(path):
+            if path == "branches/" + guard.RELEASE_REF:
+                return {"name": guard.RELEASE_REF, "protected": True, "commit": {"sha": ACTIVE[0]}}
+            if path == "rules/branches/" + guard.RELEASE_REF:
+                return [{"type": t} for t in ("update", "deletion", "non_fast_forward")]
+            if path.startswith("git/commits/"):
+                return {"sha": ACTIVE[0], "tree": {"sha": TREE}}
+            if path.startswith("git/trees/"):
+                return {"truncated": False, "tree": [{"path": guard.RELEASE_PATH, "type": "blob",
+                                                     "mode": "100644", "sha": CANDIDATE}]}
+            if path.startswith("git/blobs/"):
+                raw = json.dumps(record).encode()
+                return {"sha": CANDIDATE, "size": len(raw), "encoding": "base64",
+                        "content": base64.b64encode(raw).decode()}
+            return {"object": {"sha": HEAD, "type": "commit"}}
+        api.get.side_effect = get
+        self.assertEqual(guard.live_release(api, MANIFEST), ACTIVE)
+        with self.assertRaisesRegex(guard.EvidenceError, "inactive-release-manifest"):
+            guard.live_release(api, dict(MANIFEST, epoch="old"))
+        record["tag_sha"] = TREE
+        with self.assertRaisesRegex(guard.EvidenceError, "inactive-release-tag"):
+            guard.live_release(api, MANIFEST)
+        record["tag_sha"] = HEAD
+        for field, value in (("frozen", True), ("enabled", False)):
+            with self.subTest(field=field), self.assertRaisesRegex(guard.EvidenceError, "release-disabled-or-frozen"):
+                record[field] = value
+                guard.live_release(api, MANIFEST)
+            record.update(enabled=True, frozen=False)
+
 
 class DecisionTests(unittest.TestCase):
     def test_active_pr_snapshot_checks_github_test_ref_and_both_parents(self):
@@ -165,14 +254,15 @@ class DecisionTests(unittest.TestCase):
             publisher.active_prs(api)
 
     def test_digest_tracks_base_version_and_same_sha_membership(self):
-        self.assertEqual(publisher.wanted(MANIFEST, BASE, CANDIDATE, [RECORD]), (MARKER, "success"))
-        self.assertNotEqual(publisher.wanted(dict(MANIFEST, epoch="next"), BASE, CANDIDATE, [RECORD])[0], MARKER)
-        self.assertNotEqual(publisher.wanted(MANIFEST, HEAD, CANDIDATE, [RECORD])[0], MARKER)
+        self.assertEqual(publisher.wanted(ACTIVE, BASE, CANDIDATE, [RECORD]), (MARKER, "success"))
+        self.assertNotEqual(publisher.wanted((*ACTIVE[:2], dict(MANIFEST, epoch="next")), BASE, CANDIDATE, [RECORD])[0], MARKER)
+        self.assertNotEqual(publisher.wanted((ACTIVE[0], TREE, MANIFEST), BASE, CANDIDATE, [RECORD])[0], MARKER)
+        self.assertNotEqual(publisher.wanted(ACTIVE, HEAD, CANDIDATE, [RECORD])[0], MARKER)
         compatible = dict(RECORD, pr=dict(PR, pr=20))
         conflicting = {"pr": dict(PR, pr=20), "result": "failure", "reason": "policy-failed"}
         self.assertEqual(publisher.conclusion_for([RECORD, compatible]), "success")
         self.assertEqual(publisher.conclusion_for([RECORD, conflicting]), "failure")
-        self.assertNotEqual(publisher.wanted(MANIFEST, BASE, CANDIDATE, [RECORD, compatible])[0], MARKER)
+        self.assertNotEqual(publisher.wanted(ACTIVE, BASE, CANDIDATE, [RECORD, compatible])[0], MARKER)
 
     def test_candidate_aliased_by_another_pr_head_blocks(self):
         other = dict(PR, head=CANDIDATE, pr=13, sha=None, tree=None, parent=None)
@@ -191,10 +281,12 @@ class DecisionTests(unittest.TestCase):
     def test_changed_validation_snapshot_never_accesses_key(self):
         env = {"SOURCE_RUN": "29", "SOURCE_SHA": BASE, "VALIDATION_DIGEST": guard.digest("old")}
         with patch.dict(os.environ, env, clear=True), patch.object(guard, "GitHub"), patch.object(
-            publisher, "require_publisher"
+            publisher, "require_publisher", return_value=ACTIVE
         ), patch.object(publisher, "dispatcher_evidence"), patch.object(
             publisher, "decisions", return_value=(BASE, [PR], {CANDIDATE: [RECORD]})
-        ), patch.object(publisher, "app_token") as credential, self.assertRaisesRegex(SystemExit, "snapshot-changed"):
+        ), patch.object(guard, "live_release", return_value=ACTIVE), patch.object(
+            publisher, "app_token"
+        ) as credential, self.assertRaisesRegex(SystemExit, "snapshot-changed"):
             publisher.run_release(MANIFEST, "publish")
         credential.assert_not_called()
 
@@ -210,23 +302,56 @@ class DecisionTests(unittest.TestCase):
 
     def test_enforced_release_requires_a_verified_main_audit_beyond_cutover(self):
         release = dict(MANIFEST, mode="enforced")
-        with patch.object(publisher, "exact_checks", return_value=[]) as listing:
-            publisher.audit_is_current(Mock(), release, BASE)
-            listing.assert_not_called()
-            with self.assertRaisesRegex(guard.EvidenceError, "base-audit"):
-                publisher.audit_is_current(Mock(), release, HEAD)
+        api = Mock()
+        history = [{"sha": CANDIDATE, "parents": [{"sha": HEAD}]},
+                   {"sha": HEAD, "parents": [{"sha": BASE}]}]
+        with patch.object(publisher, "audit_proof") as proof:
+            self.assertEqual(publisher.audit_is_current(api, release, BASE), [])
+            proof.assert_not_called()
+            for reason in ("missing-main-audit", "failed-or-unconfirmed-main-audit"):
+                proof.reset_mock()
+                api.get.side_effect = history
+                proof.side_effect = [[CANDIDATE, 22, 1, 71], guard.EvidenceError(reason)]
+                with self.assertRaisesRegex(guard.EvidenceError, reason):
+                    publisher.audit_is_current(api, release, CANDIDATE)
+                self.assertEqual([call.args[1] for call in proof.call_args_list], [CANDIDATE, HEAD])
+            api.get.side_effect = history
+            proof.side_effect = [[CANDIDATE, 22, 1, 71], [HEAD, 20, 1, 68]]
+            self.assertEqual(len(publisher.audit_is_current(api, release, CANDIDATE)), 2)
+
+    def test_audit_evidence_uses_current_registered_attempt_and_exact_job(self):
+        api = Mock()
+        url = f"https://github.com/{guard.REPOSITORY}/actions/runs/42/job/"
+        row = {**check(source=guard.GITHUB_ACTIONS_ID), "details_url": url + "20"}
+        prior_attempt = {**row, "id": 67, "details_url": url + "18", "conclusion": "failure"}
+        api.pages.return_value = ([{"name": guard.AUDIT_CONTEXT, "id": 20, "run_id": 42, "head_sha": HEAD,
+                                   "status": "completed", "conclusion": "success"}], [])
+        with patch.object(publisher, "exact_checks", return_value=[prior_attempt, row]), patch.object(
+            publisher, "audit_run", return_value=2
+        ):
+            self.assertEqual(publisher.audit_proof(api, HEAD), [HEAD, 42, 2, row["id"]])
+            api.pages.assert_called_with("actions/runs/42/attempts/2/jobs", key="jobs")
+            row["conclusion"] = "failure"
+            with self.assertRaisesRegex(guard.EvidenceError, "failed-or-unconfirmed-main-audit"):
+                publisher.audit_proof(api, HEAD)
 
     def test_human_preflight_binds_receipt_check_and_incumbent_success(self):
         release = dict(MANIFEST, mode="enforced")
         state = (BASE, [PR], {CANDIDATE: [RECORD]})
-        marker, _ = publisher.wanted(release, BASE, CANDIDATE, [RECORD])
+        marker, _ = publisher.wanted((*ACTIVE[:2], release), BASE, CANDIDATE, [RECORD])
         api = Mock()
         api.get.return_value = {"mergeable": True, "head": {"sha": HEAD}, "base": {"ref": "main"}}
         api.pages.return_value = ([], [])
         api.request.return_value = ({"id": guard.OWNER_ID, "login": "im-tnyx", "type": "User"}, "")
-        with patch.object(publisher, "decisions", return_value=state), patch.object(
+        with patch.object(guard, "live_release", return_value=(*ACTIVE[:2], release)) as active, patch.object(
+            publisher, "decisions", return_value=state
+        ), patch.object(
             publisher, "check_state", return_value=check(marker)
-        ), patch.object(publisher, "exact_checks", return_value=[check(source=guard.GITHUB_ACTIONS_ID)]) as incumbent, \
+        ), patch.object(
+            publisher, "journal_state", return_value=(check(), {CANDIDATE})
+        ) as journal, patch.object(
+            publisher, "exact_checks", return_value=[check(source=guard.GITHUB_ACTIONS_ID)]
+        ) as incumbent, \
                 patch.object(publisher, "require_resolved_threads"), patch.object(guard, "admin"), \
                 patch.object(guard, "guard_delta", return_value=None), patch.object(
                     guard, "merge_receipt", return_value=(73, {})
@@ -237,9 +362,65 @@ class DecisionTests(unittest.TestCase):
             incumbent.return_value = [check(source=guard.GITHUB_ACTIONS_ID, result="failure")]
             with self.assertRaisesRegex(guard.EvidenceError, "incumbent-check"):
                 publisher.preflight(api, release, 12, "Exact squash message")
+            incumbent.return_value = [check(source=guard.GITHUB_ACTIONS_ID)]
+            journal.return_value = (check(), {CANDIDATE, HEAD})
+            with self.assertRaisesRegex(guard.EvidenceError, "unresolved-publisher-journal"):
+                publisher.preflight(api, release, 12, "Exact squash message")
+            journal.return_value = (check(), {CANDIDATE})
+            active.side_effect = [(*ACTIVE[:2], release), (CANDIDATE, ACTIVE[1], release)]
+            with self.assertRaisesRegex(guard.EvidenceError, "release-control-changed"):
+                publisher.preflight(api, release, 12, "Exact squash message")
 
 
 class ReconciliationTests(unittest.TestCase):
+    def test_success_is_journaled_before_any_check_write(self):
+        calls = Mock()
+        with patch.object(publisher, "journal_state", return_value=(None, set())), patch.object(
+            publisher, "persist_journal", side_effect=lambda *args: calls.journal(args[3])
+        ), patch.object(publisher, "reconcile", side_effect=lambda *args, **kwargs: calls.check(args[1], args[4])):
+            publisher.publish_snapshot(Mock(), ACTIVE, (BASE, [PR], {CANDIDATE: [RECORD]}), Mock(), Mock())
+        self.assertEqual([entry[0] for entry in calls.mock_calls], ["journal", "check"])
+        calls.journal.assert_called_once_with({CANDIDATE})
+        calls.check.assert_called_once_with(CANDIDATE, "success")
+
+    def test_removed_candidate_goes_red_before_journal_prune(self):
+        calls = Mock()
+        with patch.object(publisher, "journal_state", return_value=(check(), {CANDIDATE})), patch.object(
+            publisher, "check_state", return_value=check()
+        ), patch.object(publisher, "persist_journal", side_effect=lambda *args: calls.journal(args[3])), patch.object(
+            publisher, "reconcile", side_effect=lambda *args, **kwargs: calls.check(args[1], args[4])
+        ):
+            publisher.publish_snapshot(Mock(), ACTIVE, (BASE, [], {}), Mock(), Mock())
+        self.assertEqual([entry[0] for entry in calls.mock_calls], ["check", "journal"])
+        calls.check.assert_called_once_with(CANDIDATE, "failure")
+        calls.journal.assert_called_once_with(set())
+
+    def test_unconfirmed_removed_candidate_stays_tracked_and_blocks_success(self):
+        with patch.object(publisher, "journal_state", return_value=(check(), {HEAD})), patch.object(
+            publisher, "check_state", return_value=None
+        ), patch.object(publisher, "persist_journal") as journal, patch.object(publisher, "reconcile") as publish:
+            with self.assertRaisesRegex(guard.EvidenceError, "unconfirmed-removed-candidate"):
+                publisher.publish_snapshot(Mock(), ACTIVE, (BASE, [PR], {CANDIDATE: [RECORD]}), Mock(), Mock())
+        journal.assert_not_called()
+        publish.assert_not_called()
+
+    @patch.object(publisher, "check_state", side_effect=[check(), check()])
+    def test_uncertain_red_requires_confirmed_readback(self, _):
+        api = Mock()
+        api.repo.side_effect = guard.EvidenceError("github-response-unavailable")
+        with self.assertRaisesRegex(guard.EvidenceError, "unconfirmed-check-write"):
+            publisher.reconcile(api, CANDIDATE, publisher.CHECK, "red", "failure", Mock())
+        api.repo.assert_called_once()
+
+    @patch.object(publisher, "check_state", side_effect=[None, check()])
+    def test_retired_publisher_cannot_issue_a_compensating_write(self, _):
+        api = Mock()
+        current = Mock(side_effect=[None, guard.EvidenceError("changed-after-write")])
+        active = Mock(side_effect=guard.EvidenceError("release-control-changed"))
+        with self.assertRaisesRegex(guard.EvidenceError, "release-control-changed"):
+            publisher.reconcile(api, CANDIDATE, publisher.CHECK, MARKER, "success", current, still_active=active)
+        api.repo.assert_called_once()
+
     @patch.object(publisher, "check_state", return_value=check())
     def test_replay_is_noop(self, _):
         api, current = Mock(), Mock()

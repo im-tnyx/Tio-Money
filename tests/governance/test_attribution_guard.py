@@ -23,50 +23,70 @@ def commit(oid=HEAD, message="Fix incorrect balance display"):
         "parents": [{"sha": BASE}],
         "commit": {
             "message": message, "tree": {"sha": TREE},
-            "author": {"email": "42+human-user@users.noreply.github.com"},
-            "committer": {"email": "human@example.test"},
+            "author": {"name": "Human Contributor", "email": "42+human-user@users.noreply.github.com"},
+            "committer": {"name": "Human Contributor", "email": "human@example.test"},
             "verification": {"verified": False, "reason": "unsigned"},
         },
     }
 
 
+def identity(data, *, platform=False):
+    proof = data["commit"]["verification"]
+    signature = None
+    if proof.get("reason") != "unsigned":
+        signature = {"isValid": proof["verified"], "wasSignedByGitHub": platform}
+    result = {"oid": data["sha"], "signature": signature}
+    for role in ("author", "committer"):
+        linked = data.get(role) or {}
+        result[role] = {**data["commit"][role], "user": {"databaseId": linked.get("id"), "login": linked.get("login")}}
+    return result
+
+
+def evidence(data, **kwargs):
+    return Mock(commit_identity=Mock(return_value=identity(data, **kwargs)))
+
+
 class AttributionTests(unittest.TestCase):
     def test_unsigned_and_signed_human_identity_remain_eligible(self):
         data = commit(message="Explain why mentioning Copilot in documentation is valid prose")
-        guard.verify_attribution(data, Mock())
+        guard.verify_attribution(data, evidence(data))
         data["commit"]["verification"] = {"verified": True, "reason": "valid"}
-        guard.verify_attribution(data, Mock())
+        guard.verify_attribution(data, evidence(data))
 
     def test_known_unresolved_and_conflicting_identity_rejected(self):
         for account in (None, {"type": "Bot", "login": "bot[bot]", "id": 42}, {"type": "User", "login": "ghost", "id": 42}):
             with self.subTest(account=account), self.assertRaisesRegex(guard.EvidenceError, "ineligible-author"):
                 data = commit()
                 data["author"] = account
-                guard.verify_attribution(data, Mock())
+                guard.verify_attribution(data, evidence(data))
         data = commit()
         data["commit"]["author"]["email"] = "999+human-user@users.noreply.github.com"
         with self.assertRaisesRegex(guard.EvidenceError, "ineligible-author"):
-            guard.verify_attribution(data, Mock())
+            guard.verify_attribution(data, evidence(data))
         data = commit()
         data["committer"] = None
         with self.assertRaisesRegex(guard.EvidenceError, "ineligible-committer"):
-            guard.verify_attribution(data, Mock())
+            guard.verify_attribution(data, evidence(data))
 
     def test_unknown_signature_and_literal_or_forged_web_flow_rejected(self):
         data = commit()
         data["commit"]["verification"] = {"verified": False, "reason": "unknown_key"}
         with self.assertRaisesRegex(guard.EvidenceError, "signature-evidence"):
-            guard.verify_attribution(data, Mock())
+            guard.verify_attribution(data, evidence(data))
         data["committer"] = {"type": "User", "login": "web-flow", "id": 99}
         with self.assertRaisesRegex(guard.EvidenceError, "ineligible-committer"):
-            guard.verify_attribution(data, Mock())
+            guard.verify_attribution(data, evidence(data))
         data["committer"]["id"] = 19864447
+        data["commit"]["committer"] = {"name": "GitHub", "email": "noreply@github.com"}
         data["commit"]["verification"] = {"verified": True, "reason": "valid"}
         with self.assertRaisesRegex(guard.EvidenceError, "unverified-web-flow"):
-            guard.verify_attribution(data, Mock(platform_signed=Mock(return_value=False)))
-        guard.verify_attribution(data, Mock(platform_signed=Mock(return_value=True)))
+            guard.verify_attribution(data, evidence(data))
+        guard.verify_attribution(data, evidence(data, platform=True))
+        data["commit"]["committer"]["email"] = "fake@example.test"
+        with self.assertRaisesRegex(guard.EvidenceError, "unverified-web-flow"):
+            guard.verify_attribution(data, evidence(data, platform=True))
 
-    def test_graphql_platform_verification_binds_exact_oid(self):
+    def test_graphql_identity_binds_exact_oid(self):
         api = guard.GitHub("mock-token")
         with patch.object(api, "request") as request:
             request.return_value = ({
@@ -74,10 +94,36 @@ class AttributionTests(unittest.TestCase):
                     "oid": HEAD, "signature": {"isValid": True, "wasSignedByGitHub": True},
                 }}},
             }, "")
-            self.assertTrue(api.platform_signed(HEAD))
-            self.assertFalse(api.platform_signed(BASE))
-            request.return_value[0]["data"]["repository"]["object"]["signature"]["wasSignedByGitHub"] = False
-            self.assertFalse(api.platform_signed(HEAD))
+            self.assertTrue(api.commit_identity(HEAD)["signature"]["wasSignedByGitHub"])
+            with self.assertRaisesRegex(guard.EvidenceError, "wrong-commit-identity-evidence"):
+                api.commit_identity(BASE)
+
+    def test_raw_and_linked_conflicts_rejected_without_requiring_a_signature(self):
+        data = commit()
+        raw = identity(data)
+        guard.verify_attribution(data, evidence(data))
+        with self.assertRaisesRegex(guard.EvidenceError, "unresolved-signature-evidence"):
+            conflicting = {**raw, "signature": {"isValid": True, "wasSignedByGitHub": False}}
+            guard.verify_attribution(data, Mock(commit_identity=Mock(return_value=conflicting)))
+        for altered in (
+            {**raw["author"], "email": "different@example.test"},
+            {**raw["author"], "name": "Different Git name"},
+            {**raw["author"], "user": {"databaseId": 99, "login": HUMAN["login"]}},
+        ):
+            with self.subTest(altered=altered), self.assertRaisesRegex(guard.EvidenceError, "ineligible-author"):
+                guard.verify_attribution(data, Mock(commit_identity=Mock(return_value={**raw, "author": altered})))
+        data["commit"]["author"]["name"] = "Codex Agent"
+        with self.assertRaisesRegex(guard.EvidenceError, "ineligible-author"):
+            guard.verify_attribution(data, evidence(data))
+        data = commit()
+        data["commit"]["author"]["email"] = "42+another-user@users.noreply.github.com"
+        with self.assertRaisesRegex(guard.EvidenceError, "ineligible-author"):
+            guard.verify_attribution(data, evidence(data))
+        data = commit()
+        data["commit"]["author"]["email"] = data["commit"]["committer"]["email"]
+        data["committer"] = dict(HUMAN, id=89, login="another-user")
+        with self.assertRaisesRegex(guard.EvidenceError, "conflicting-raw-identity"):
+            guard.verify_attribution(data, evidence(data))
 
     def test_coauthor_and_misleading_ai_credits_rejected(self):
         cases = (
@@ -88,6 +134,10 @@ class AttributionTests(unittest.TestCase):
             ("Summary\n\n Generated by ChatGPT", "forbidden-ai-attribution"),
             ("Summary\n\nAI attribution: Claude", "forbidden-ai-attribution"),
             ("Summary\n\nSigned-off by: Cursor", "forbidden-ai-attribution"),
+            ("Summary\n\n- Co-created-by: GitHub Copilot", "forbidden-ai-attribution"),
+            ("Summary\n\nPowered by OpenAI Codex", "forbidden-ai-attribution"),
+            ("Summary\n\nCode generated via Google Gemini", "forbidden-ai-attribution"),
+            ("Summary\n\nAssistant-Attribution: Claude", "forbidden-ai-attribution"),
             ("Invalid \ufffd data", "commit-message-unavailable"),
         )
         for message, error in cases:
@@ -156,7 +206,9 @@ class RangeTests(unittest.TestCase):
     def test_branch_scan_rejects_a_violation_before_the_tip(self):
         first, second = self.add("first"), self.add("second")
         api = Mock()
-        api.get.side_effect = lambda path: commit(path.split("/")[-1], "Co-authored-by: Alice" if path.endswith(first) else "Clean")
+        make = lambda oid: commit(oid, "Co-authored-by: Alice" if oid == first else "Clean")
+        api.get.side_effect = lambda path: make(path.split("/")[-1])
+        api.commit_identity.side_effect = lambda oid: identity(make(oid))
         payload = {"repository": {"id": guard.REPOSITORY_ID}, "ref": "refs/heads/x",
                    "before": self.base, "after": second, "created": False, "deleted": False}
         with patch.object(guard, "branch_range", return_value=[second, first]), self.assertRaisesRegex(
@@ -195,7 +247,10 @@ class TrustedEvidenceTests(unittest.TestCase):
         self.assertTrue(guard.protected_path(".github"))
         self.assertTrue(guard.protected_path("scripts/security"))
         self.assertTrue(guard.protected_path(".github/actions/new/action.yml"))
-        self.assertFalse(guard.protected_path("scripts/security/unrelated.py"))
+        self.assertTrue(guard.protected_path("scripts/security/json.py"))
+        self.assertTrue(guard.protected_path(".github/CODEOWNERS"))
+        self.assertTrue(guard.protected_path("scripts/.gitattributes"))
+        self.assertFalse(guard.protected_path("scripts/another-area/unrelated.py"))
         with patch.object(guard, "protected_tree", side_effect=[
             {".github/workflows/old.yml": ["100644", "blob", HEAD]},
             {".github/workflows/new.yml": ["120000", "blob", HEAD]},
@@ -261,10 +316,12 @@ class AuditTests(unittest.TestCase):
 
     def api(self, pr, landed=None):
         api = Mock()
-        data = {"commits/" + HEAD: commit() if landed is None else landed,
+        item = commit() if landed is None else landed
+        data = {"commits/" + HEAD: item,
                 "pulls/7": pr, "collaborators/im-tnyx/permission": {"user": self.actor, "permission": "admin"}}
         api.get.side_effect = data.__getitem__
         api.pages.side_effect = lambda path: ([{"number": 7}], []) if path.endswith("/pulls") else ([self.comment], [])
+        api.commit_identity.return_value = identity(item)
         return api
 
     @patch.object(guard, "guard_delta", return_value=None)

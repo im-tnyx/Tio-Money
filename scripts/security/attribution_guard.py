@@ -1,6 +1,7 @@
 """Read-only attribution policy and GitHub evidence collection for RFC #92."""
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -23,6 +24,10 @@ AUDIT_CONTEXT = "Attribution / main audit"
 INCUMBENT_CHECKS = ("static", "Governance / Python, links and commit attribution")
 GUARD_WORKFLOW = ".github/workflows/commit-attribution-guard.yml"
 PUBLISHER_WORKFLOW = ".github/workflows/commit-attribution-publisher.yml"
+RELEASE_REF = "attribution-release"
+RELEASE_PATH = "attribution-release.json"
+TAG = re.compile(r"attribution-publisher-v[1-9][0-9]{0,8}\Z")
+EPOCH = re.compile(r"[a-z0-9.-]{1,50}\Z")
 ZERO = "0" * 40
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,99}\Z")
@@ -30,22 +35,24 @@ DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 RECEIPT = re.compile(r"<!-- rfc92-merge-authority:v1\n([^\n]{1,4096})\n-->\Z")
 # Keep the incumbent matcher's behavior under regression tests.
 COAUTHOR = re.compile(r"^\s*co[\s_-]*authored[\s_-]*by\s*:", re.IGNORECASE | re.MULTILINE)
-AI_NAME = r"(?:chatgpt|openai(?:\s+codex)?|codex|claude|anthropic|copilot|cursor|gemini|windsurf|aider|ai(?:\s+agent|\s+assistant)?)\b"
+AI_NAME = (
+    r"(?:chatgpt|openai(?:\s+codex)?|codex|claude|anthropic|(?:github\s+)?copilot|cursor|"
+    r"(?:google\s+)?gemini|windsurf|aider|(?:artificial intelligence|ai)(?:\s+agent|\s+assistant)?)\b"
+)
+AI_AUTHOR = re.compile(
+    AI_NAME.removesuffix(r"\b") + r"(?:[ -]+(?:ai|bot|agent|assistant|cli))?", re.IGNORECASE
+)
 AI_CREDIT = re.compile(
-    r"^\s*(?:(?:co[\s_-]*written|co[\s_-]*developed|generated|authored|written|"
-    r"implemented|assisted|created|developed|reviewed|signed[\s_-]*off)\s+"
-    r"(?:by|with)\s*:?\s*|(?:ai[\s_-]+(?:credit|attribution|assistance|author)|"
-    r"assistant|agent)\s*:\s*)" + AI_NAME,
+    r"^[ \t]*(?:[-*•][ \t]+)?(?:(?:(?:co|ai)[\s_-]+)?(?:code[\s_-]+)?"
+    r"(?:written|developed|generated|authored|implemented|assisted|created|reviewed|"
+    r"built|made|powered|produced|contributed|signed[\s_-]*off)[\s_-]+"
+    r"(?:by|with|via)[ \t]*:?[ \t]*|"
+    r"(?:(?:ai|assistant|agent)[\s_-]+(?:credit|attribution|assistance|author|tool)|assistant|agent)"
+    r"[ \t]*:[ \t]*)" + AI_NAME,
     re.IGNORECASE | re.MULTILINE,
 )
-PROTECTED_FILES = frozenset({
-    "AGENTS.md",
-    "scripts/ai_context.py",
-    "scripts/security/attribution_guard.py",
-    "scripts/security/attribution_publisher.py",
-    "scripts/security/attribution-publisher.yml.in",
-})
-PROTECTED_PREFIXES = (".github/workflows", ".github/actions")
+PROTECTED_FILES = frozenset({"AGENTS.md", ".gitattributes", ".gitmodules", "scripts/ai_context.py"})
+PROTECTED_PREFIXES = (".github", "scripts/security")
 
 
 class EvidenceError(Exception):
@@ -82,6 +89,55 @@ def unique_object(pairs):
 
 def message_digest(message):
     return hashlib.sha256(message.encode("utf-8")).hexdigest()
+
+
+def checked_release(release):
+    require(isinstance(release, dict) and set(release) == {
+        "tag", "epoch", "dispatcher_blob", "audit_anchor", "installation_id", "mode",
+    }, "incomplete-release-manifest")
+    require(isinstance(release["tag"], str) and TAG.fullmatch(release["tag"])
+            and isinstance(release["epoch"], str) and EPOCH.fullmatch(release["epoch"]), "invalid-release")
+    require(release["mode"] in {"shadow", "enforced"}, "invalid-release-mode")
+    sha(release["dispatcher_blob"])
+    sha(release["audit_anchor"])
+    positive(release["installation_id"])
+    return dict(sorted(release.items()))
+
+
+def live_release(api, expected=None, *, operational=True):
+    """Resolve the owner-controlled, data-only release ref without trusting workflow variables."""
+    branch = api.get("branches/" + RELEASE_REF)
+    require(branch.get("name") == RELEASE_REF and branch.get("protected") is True, "unprotected-release-control")
+    rules = api.get("rules/branches/" + RELEASE_REF)
+    require({"update", "deletion", "non_fast_forward"}.issubset({rule.get("type") for rule in rules}),
+            "incomplete-release-control-protection")
+    revision = sha(branch["commit"].get("sha"))
+    tree = api.get("git/trees/" + tree_at(api, revision))
+    require(tree.get("truncated") is False and len(tree.get("tree", [])) == 1, "unexpected-release-control-tree")
+    entry = tree["tree"][0]
+    require((entry.get("path"), entry.get("type"), entry.get("mode")) == (RELEASE_PATH, "blob", "100644"),
+            "unexpected-release-control-tree")
+    blob = api.get("git/blobs/" + sha(entry.get("sha")))
+    require(blob.get("sha") == entry["sha"] and blob.get("encoding") == "base64"
+            and type(blob.get("size")) is int and 0 < blob["size"] <= 4096, "invalid-release-control-blob")
+    try:
+        data = base64.b64decode("".join(blob["content"].split()), validate=True)
+        require(len(data) == blob["size"], "invalid-release-control-blob")
+        record = json.loads(data, object_pairs_hook=unique_object)
+    except (KeyError, TypeError, ValueError):
+        raise EvidenceError("invalid-release-control-blob") from None
+    require(isinstance(record, dict) and set(record) == {"schema", "enabled", "frozen", "tag_sha", "release"}
+            and type(record.get("schema")) is int and record["schema"] == 1
+            and type(record.get("enabled")) is bool and type(record.get("frozen")) is bool, "invalid-release-control")
+    release = checked_release(record["release"])
+    require(expected is None or release == checked_release(expected), "inactive-release-manifest")
+    pinned = sha(record.get("tag_sha"))
+    obj = api.get("git/ref/tags/" + release["tag"]).get("object") or {}
+    require(obj.get("type") == "commit" and obj.get("sha") == pinned, "inactive-release-tag")
+    if operational:
+        require(record["enabled"] and not record["frozen"], "release-disabled-or-frozen")
+    require(api.get("branches/" + RELEASE_REF)["commit"]["sha"] == revision, "release-control-changed")
+    return revision, pinned, release
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -150,19 +206,19 @@ class GitHub:
             )
         raise EvidenceError("incomplete-api-pagination")
 
-    def platform_signed(self, value):
+    def commit_identity(self, value):
         value = sha(value)
         query = (
             "query($oid: GitObjectID!) { repository(owner:\"im-tnyx\", name:\"Tio-Money\") "
-            "{ object(oid:$oid) { ... on Commit { oid signature { isValid wasSignedByGitHub } } } } }"
+            "{ object(oid:$oid) { ... on Commit { oid signature { isValid wasSignedByGitHub } "
+            "author { name email user { databaseId login } } "
+            "committer { name email user { databaseId login } } } } } }"
         )
         body, _ = self.request("POST", "/graphql", {"query": query, "variables": {"oid": value}})
         require(isinstance(body, dict) and not body.get("errors"), "platform-signature-unavailable")
         obj = ((body.get("data") or {}).get("repository") or {}).get("object") or {}
-        signature = obj.get("signature") or {}
-        return obj.get("oid") == value and signature.get("isValid") is True and (
-            signature.get("wasSignedByGitHub") is True
-        )
+        require(obj.get("oid") == value, "wrong-commit-identity-evidence")
+        return obj
 
 
 def utc(value):
@@ -183,17 +239,31 @@ def human(account):
     )
 
 
-def linked_human(account, raw):
-    if not human(account) or not isinstance(raw, dict):
+def consistent_actor(raw, actor):
+    if not isinstance(raw, dict) or not isinstance(actor, dict):
         return False
-    email = raw.get("email")
-    if not isinstance(email, str) or not re.fullmatch(r"[^@\s]+@[^@\s]+", email):
+    name, email = raw.get("name"), raw.get("email")
+    return (
+        isinstance(name, str) and bool(name.strip()) and isinstance(email, str)
+        and bool(re.fullmatch(r"[^@\s<>]+@[^@\s<>]+", email))
+        and not any(unicodedata.category(c).startswith("C") for c in name + email)
+        and name == actor.get("name") and email == actor.get("email")
+    )
+
+
+def linked_human(account, raw, actor):
+    if not human(account) or not consistent_actor(raw, actor):
         return False
-    local, domain = email.lower().split("@")
+    user = actor.get("user") or {}
+    if user.get("databaseId") != account["id"] or user.get("login", "").lower() != account["login"].lower():
+        return False
+    if AI_AUTHOR.fullmatch(unicodedata.normalize("NFKC", raw["name"]).strip()):
+        return False
+    local, domain = raw["email"].lower().split("@")
     if domain == "users.noreply.github.com":
-        prefix, separator, _ = local.partition("+")
+        prefix, separator, login = local.partition("+")
         if separator:
-            return prefix == str(account["id"])
+            return prefix == str(account["id"]) and login == account["login"].lower()
         return local == account["login"].lower()
     return True
 
@@ -210,19 +280,28 @@ def verify_attribution(commit, api):
     oid = sha(commit.get("sha"))
     raw = commit.get("commit") or {}
     verify_message(raw.get("message"))
-    require(linked_human(commit.get("author"), raw.get("author")), "unresolved-or-ineligible-author")
+    evidence = api.commit_identity(oid)
+    require(linked_human(commit.get("author"), raw.get("author"), evidence.get("author")),
+            "unresolved-or-ineligible-author")
     committer = commit.get("committer") or {}
     proof = raw.get("verification") or {}
+    signature = evidence.get("signature")
     if committer.get("login") == "web-flow" and committer.get("id") == 19864447:
-        require(
-            proof.get("verified") is True and proof.get("reason") == "valid" and api.platform_signed(oid),
-            "unverified-web-flow",
-        )
+        signature = signature or {}
+        require(proof.get("verified") is True and proof.get("reason") == "valid"
+                and signature.get("isValid") is True and signature.get("wasSignedByGitHub") is True
+                and consistent_actor(raw.get("committer"), evidence.get("committer"))
+                and raw["committer"]["email"].lower() == "noreply@github.com",
+                "unverified-web-flow")
     else:
-        require(linked_human(committer, raw.get("committer")), "unresolved-or-ineligible-committer")
+        require(linked_human(committer, raw.get("committer"), evidence.get("committer")),
+                "unresolved-or-ineligible-committer")
+        require(commit["author"]["id"] == committer["id"]
+                or raw["author"]["email"].lower() != raw["committer"]["email"].lower(),
+                "conflicting-raw-identity")
         require(
-            (proof.get("verified") is True and proof.get("reason") == "valid")
-            or (proof.get("verified") is False and proof.get("reason") == "unsigned"),
+            (proof.get("verified") is True and proof.get("reason") == "valid" and (signature or {}).get("isValid") is True)
+            or (proof.get("verified") is False and proof.get("reason") == "unsigned" and signature is None),
             "unresolved-signature-evidence",
         )
     return [oid, commit["author"]["id"], committer["id"], proof.get("reason")]
@@ -286,7 +365,8 @@ def compare_range(api, base, head):
 
 def protected_path(path):
     return (
-        path in PROTECTED_FILES or any(path == p or path.startswith(p + "/") for p in PROTECTED_PREFIXES)
+        path in PROTECTED_FILES or path.endswith("/.gitattributes")
+        or any(path == p or path.startswith(p + "/") for p in PROTECTED_PREFIXES)
         or any(p.startswith(path + "/") for p in (*PROTECTED_FILES, *PROTECTED_PREFIXES))
     )
 
@@ -421,9 +501,12 @@ def entry():
     else:
         require(os.environ.get("GITHUB_EVENT_NAME") == "push" and os.environ.get("GITHUB_REF") == "refs/heads/main",
                 "invalid-audit-trigger")
-        epoch = os.environ.get("ATTRIBUTION_POLICY_EPOCH")
-        require(isinstance(epoch, str) and re.fullmatch(r"[a-z0-9.-]{1,50}", epoch), "invalid-policy-epoch")
-        print(f"Audited {audit(api, event, epoch)} first-parent commit(s)")
+        active = live_release(api, operational=False)
+        release = active[2]
+        epoch = release["epoch"]
+        count = audit(api, event, epoch)
+        require(live_release(api, operational=False) == active, "release-control-changed-during-audit")
+        print(f"Audited {count} first-parent commit(s)")
 
 
 if __name__ == "__main__":
