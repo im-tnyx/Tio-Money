@@ -1,0 +1,148 @@
+name: Gate 2A.3 actor fixture
+on:
+  push:
+    branches: [test/gate-2a3-actor-bot-run]
+permissions: {}
+jobs:
+  fixture:
+    if: >-
+      github.repository_id == '1462654174' && github.actor_id == '271889561' &&
+      github.run_attempt == '1' && github.ref == 'refs/heads/test/gate-2a3-actor-bot-run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      checks: read
+      contents: write
+      pull-requests: read
+    steps:
+      - name: Test merge behavior on disposable pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          from contextlib import closing
+          from datetime import datetime, timezone
+          from http.client import HTTPSConnection
+          from urllib.parse import quote
+
+          repository = 'repos/im-tnyx/Tio-Money'
+          target = 'test/gate-2a3-actor-target'
+          control = 'test/gate-2a3-actor-control'
+          driver = 'test/gate-2a3-actor-bot-run'
+          base_sha = 'd5e6c1b9af029450e4131bbb322e058da4dd91b3'
+          required_checks = {'static', 'Governance / Python, links and commit attribution'}
+
+          def get(path):
+              return json.loads(subprocess.check_output(
+                  ['gh', 'api', '--method', 'GET', f'{repository}/{path}'], text=True))
+
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+
+          def read_branch(name):
+              return get(f'branches/{quote(name, safe="")}')
+
+          def preflight(number, base, head, sha):
+              pr = get(f'pulls/{number}')
+              require(pr['state'] == 'open' and not pr['draft'] and not pr['merged']
+                      and pr['mergeable'] is True
+                      and pr['base']['ref'] == base and pr['head']['ref'] == head
+                      and pr['base']['repo']['id'] == 1462654174 and pr['head']['repo']['id'] == 1462654174
+                      and pr['base']['sha'] == base_sha and pr['head']['sha'] == sha
+                      and read_branch(base)['commit']['sha'] == base_sha,
+                      f'Fixture #{number} is changed, draft or not confirmed mergeable')
+              runs = get(f'commits/{sha}/check-runs?filter=all&per_page=100')
+              require(runs['total_count'] == len(runs['check_runs']), 'Incomplete check listing')
+              for name in sorted(required_checks):
+                  matching = [run for run in runs['check_runs'] if run['name'] == name]
+                  require(len(matching) == 1,
+                          f'Fixture #{number} expected one {name} check, found {len(matching)}')
+                  run = matching[0]
+                  require((run.get('app') or {}).get('id') == 15368 and run['head_sha'] == sha
+                          and run['status'] == 'completed' and run['conclusion'] == 'success',
+                          f'Fixture #{number} {name} check lacks exact-head success from GitHub Actions')
+
+          def attempt(number, sha):
+              payload = json.dumps({'sha': sha, 'merge_method': 'squash',
+                                    'commit_title': 'test: merge disposable actor fixture'})
+              headers = {'Authorization': f'Bearer {os.environ["GH_TOKEN"]}',
+                         'Accept': 'application/vnd.github+json',
+                         'Content-Type': 'application/json',
+                         'User-Agent': 'Tio-Money-Gate-2A3-actor-fixture'}
+              with closing(HTTPSConnection('api.github.com', timeout=15)) as conn:
+                  conn.request('PUT', f'/{repository}/pulls/{number}/merge', payload, headers)
+                  with conn.getresponse() as response:
+                      request_id = response.getheader('X-GitHub-Request-Id', '')
+                      raw = response.read(65537)
+                      status = response.status
+              try:
+                  body = json.loads(raw) if len(raw) <= 65536 else None
+              except (ValueError, UnicodeError):
+                  body = None
+              if not re.fullmatch(r'[0-9A-Fa-f:]{1,100}', request_id):
+                  request_id = 'unavailable'
+              return status, request_id, body if isinstance(body, dict) else {}
+
+          def update_rejection(body):
+              messages = [body.get('message')]
+              errors = body.get('errors')
+              if isinstance(errors, list):
+                  messages.extend(error.get('message') for error in errors if isinstance(error, dict))
+              return any(line.strip().removeprefix('- ') == 'Cannot update this protected ref.'
+                         for message in messages if isinstance(message, str)
+                         for line in message.splitlines())
+
+          driver_state = read_branch(driver)
+          require(driver_state['protected'] and driver_state['commit']['sha'] == os.environ['GITHUB_SHA'],
+                  'Test driver is unprotected or stale')
+          require(read_branch(target)['protected'] and not read_branch(control)['protected'],
+                  'Disposable branch protections differ from the fixture design')
+          rules = get(f'rules/branches/{quote(target, safe="")}')
+          require([rule['ruleset_id'] for rule in rules if rule['type'] == 'update'] == [28306744]
+                  and any(rule['type'] == 'required_status_checks'
+                          and rule['ruleset_id'] == 28306743
+                          and rule['parameters']['strict_required_status_checks_policy']
+                          and {(check['context'], check['integration_id'])
+                               for check in rule['parameters']['required_status_checks']}
+                              == {(name, 15368) for name in required_checks} for rule in rules),
+                  'Disposable target rules are incomplete')
+
+          control_sha = '2ecefdd76d801b76c0fc5093cf0c29cb3cdb3bd7'
+          target_sha = '2362a84ded3b385c7ab3b47ff96d3aa4646eb9e8'
+          preflight(122, control, 'test/gate-2a3-control-green', control_sha)
+          preflight(121, target, 'test/gate-2a3-actor-green', target_sha)
+          code, _, body = attempt(122, control_sha)
+          require(code == 200 and body.get('merged') is True, 'Unrestricted control did not merge')
+          merged = get('pulls/122')
+          control_tip = read_branch(control)['commit']['sha']
+          require(merged['merged'] and merged['merged_by']['login'] == 'github-actions[bot]'
+                  and body.get('sha') == merged['merge_commit_sha'] == control_tip != base_sha,
+                  'Control merge SHA, branch tip or actor could not be confirmed')
+          require([parent['sha'] for parent in get(f'commits/{control_tip}')['parents']] == [base_sha],
+                  'Control merge did not use the reviewed base')
+          bot_id = int(merged['merged_by']['id'])
+          print(f'Control #122 merged by github-actions[bot] ({bot_id}); '
+                f'new app-control base {control_tip}')
+
+          preflight(121, target, 'test/gate-2a3-actor-green', target_sha)
+          started = datetime.now(timezone.utc).isoformat()
+          code, request_id, body = attempt(121, target_sha)
+          ended = datetime.now(timezone.utc).isoformat()
+          print(f'Protected #121 HTTP {code}, request {request_id}, UTC {started} through {ended}, '
+                f'actor {bot_id}, ref refs/heads/{target}, before {base_sha}, PR head {target_sha}')
+          current = get('pulls/121')
+          require(current['state'] == 'open' and not current['merged']
+                  and current['head']['sha'] == target_sha
+                  and current['base']['ref'] == target and current['base']['sha'] == base_sha
+                  and read_branch(target)['commit']['sha'] == base_sha,
+                  'Protected fixture state changed')
+          require(code in {403, 405, 422}, f'Unexpected HTTP {code}; stop')
+          require(update_rejection(body), 'INCONCLUSIVE: explicit update denial absent; '
+                  'independent rule-suite evidence required')
+          print('PASS: GitHub response explicitly says “Cannot update this protected ref.”')
+          PY
