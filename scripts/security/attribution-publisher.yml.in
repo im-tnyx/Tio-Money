@@ -1,0 +1,79 @@
+name: Attribution / locked publisher
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        required: true
+        type: string
+      source_sha:
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: tio-money-attribution-publisher
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Attribution / validate locked release
+    if: >-
+      github.repository_id == '1462654174' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/tags/@TAG@' &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      digest: ${{ steps.validate.outputs.digest }}
+    steps:
+      - id: validate
+        name: Verify the dispatcher and compute an authoritative verdict snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          python3 - <<'PY'
+          @VALIDATE@
+          PY
+
+  publish:
+    name: Attribution / publish App check
+    needs: validate
+    if: >-
+      github.repository_id == '1462654174' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/tags/@TAG@' &&
+      github.run_attempt == '1' &&
+      needs.validate.result == 'success' &&
+      needs.validate.outputs.digest != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: '@TAG@'
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - name: Reconcile live state and publish through the scoped App token
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          VALIDATION_DIGEST: ${{ needs.validate.outputs.digest }}
+          ATTRIBUTION_APP_PEM: ${{ secrets.ATTRIBUTION_APP_PEM }}
+        run: |
+          python3 - <<'PY'
+          @PUBLISH@
+          PY

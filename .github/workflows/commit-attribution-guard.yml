@@ -1,0 +1,37 @@
+name: Attribution / trusted dispatcher
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, ready_for_review, converted_to_draft, closed]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  dispatch:
+    name: Attribution / dispatch reviewed publisher
+    if: >-
+      vars.ATTRIBUTION_DISPATCH_ENABLED == 'true' &&
+      github.repository_id == '1462654174' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Dispatch the pinned publisher
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTRIBUTION_PUBLISHER_TAG: ${{ vars.ATTRIBUTION_PUBLISHER_TAG }}
+          ATTRIBUTION_PUBLISHER_SHA: ${{ vars.ATTRIBUTION_PUBLISHER_SHA }}
+        run: python3 scripts/security/attribution_publisher.py dispatch

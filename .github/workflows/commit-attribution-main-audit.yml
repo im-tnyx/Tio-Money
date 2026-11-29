@@ -1,0 +1,31 @@
+name: Attribution / protected main audit
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+
+jobs:
+  audit:
+    name: Attribution / main audit
+    if: >-
+      vars.ATTRIBUTION_AUDIT_ENABLED == 'true' &&
+      github.repository_id == '1462654174' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Verify exact landed commits, merge actors and authorizations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTRIBUTION_POLICY_EPOCH: ${{ vars.ATTRIBUTION_POLICY_EPOCH }}
+        run: python3 scripts/security/attribution_guard.py audit
