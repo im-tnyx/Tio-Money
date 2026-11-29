@@ -35,21 +35,32 @@ DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 RECEIPT = re.compile(r"<!-- rfc92-merge-authority:v1\n([^\n]{1,4096})\n-->\Z")
 # Keep the incumbent matcher's behavior under regression tests.
 COAUTHOR = re.compile(r"^\s*co[\s_-]*authored[\s_-]*by\s*:", re.IGNORECASE | re.MULTILINE)
-AI_NAME = (
-    r"(?:chatgpt|openai(?:\s+codex)?|codex|claude|anthropic|(?:github\s+)?copilot|cursor|"
-    r"(?:google\s+)?gemini|windsurf|aider|(?:artificial intelligence|ai)(?:\s+agent|\s+assistant)?)\b"
-)
+MODEL_VERSION = r"[0-9]+(?:\.[0-9]+)*(?:[ -]+(?:mini|fast|preview|thinking|sonnet|opus|haiku|pro|flash|ultra))?"
+AMBIGUOUS_AI_LABEL = re.compile(r"ai|claude|gemini|aider", re.IGNORECASE)
 AI_AUTHOR = re.compile(
-    AI_NAME.removesuffix(r"\b") + r"(?:[ -]+(?:ai|bot|agent|assistant|cli))?", re.IGNORECASE
+    rf"(?:chatgpt(?:[ -]+(?:{MODEL_VERSION}|4o))?|gpt[ -]+(?:{MODEL_VERSION}|4o)|"
+    rf"openai(?:[ /-]+codex)?|codex|anthropic(?:[ /-]+claude)?|"
+    rf"claude[ -]+(?:code|(?:sonnet|opus|haiku)(?:[ -]+{MODEL_VERSION})?|{MODEL_VERSION})|"
+    rf"(?:github[ /-]+)?copilot(?:[ -]+chat)?|cursor|"
+    rf"google[ /-]+gemini(?:[ -]+{MODEL_VERSION})?|gemini[ -]+{MODEL_VERSION}|"
+    rf"windsurf|x[ -]?ai|(?:x[ -]?ai(?:['’]s)?[ /-]+)?grok(?:[ -]+(?:{MODEL_VERSION}|beta|code fast 1))?|"
+    rf"artificial intelligence|(?:ai|claude|gemini|aider)[ -]+(?:bot|agent|assistant|ai|cli))"
+    r"(?:[ -]+(?:ai|bot|agent|assistant|cli)|[ \t]*\[bot\])?",
+    re.IGNORECASE,
 )
 AI_CREDIT = re.compile(
-    r"^[ \t]*(?:[-*•][ \t]+)?(?:(?:(?:co|ai)[\s_-]+)?(?:code[\s_-]+)?"
+    r"^[ \t]*(?:[-*•][ \t]+)?[*_]{0,3}(?P<label>(?:(?:co|ai)[ \t_-]+)?(?:code[ \t_-]+)?"
     r"(?:written|developed|generated|authored|implemented|assisted|created|reviewed|"
-    r"built|made|powered|produced|contributed|signed[\s_-]*off)[\s_-]+"
-    r"(?:by|with|via)[ \t]*:?[ \t]*|"
+    r"built|made|powered|produced|contributed|signed[ \t_-]*off)[ \t_-]+"
+    r"(?:by|with|via)[ \t]*:?|"
     r"(?:(?:ai|assistant|agent)[\s_-]+(?:credit|attribution|assistance|author|tool)|assistant|agent)"
-    r"[ \t]*:[ \t]*)" + AI_NAME,
+    r"[ \t]*:)[ \t]*[*_]{0,3}:?[ \t]*(?P<value>[^\r\n]+)",
     re.IGNORECASE | re.MULTILINE,
+)
+CREDIT_SUFFIX = re.compile(
+    r"(?:[ \t]+(?:\((?:ai|ai assistant|ai agent|x[ -]?ai|openai|anthropic|google|github)\)"
+    r"|<[^<>\s]+@[^<>\s]+>|for this (?:change|commit|patch|pr|pull request)))+$",
+    re.IGNORECASE,
 )
 PROTECTED_FILES = frozenset({"AGENTS.md", ".gitattributes", ".gitmodules", "scripts/ai_context.py"})
 PROTECTED_PREFIXES = (".github", "scripts/security")
@@ -104,14 +115,7 @@ def checked_release(release):
     return dict(sorted(release.items()))
 
 
-def live_release(api, expected=None, *, operational=True):
-    """Resolve the owner-controlled, data-only release ref without trusting workflow variables."""
-    branch = api.get("branches/" + RELEASE_REF)
-    require(branch.get("name") == RELEASE_REF and branch.get("protected") is True, "unprotected-release-control")
-    rules = api.get("rules/branches/" + RELEASE_REF)
-    require({"update", "deletion", "non_fast_forward"}.issubset({rule.get("type") for rule in rules}),
-            "incomplete-release-control-protection")
-    revision = sha(branch["commit"].get("sha"))
+def release_record(api, revision):
     tree = api.get("git/trees/" + tree_at(api, revision))
     require(tree.get("truncated") is False and len(tree.get("tree", [])) == 1, "unexpected-release-control-tree")
     entry = tree["tree"][0]
@@ -126,18 +130,57 @@ def live_release(api, expected=None, *, operational=True):
         record = json.loads(data, object_pairs_hook=unique_object)
     except (KeyError, TypeError, ValueError):
         raise EvidenceError("invalid-release-control-blob") from None
-    require(isinstance(record, dict) and set(record) == {"schema", "enabled", "frozen", "tag_sha", "release"}
+    require(isinstance(record, dict) and set(record) == {"schema", "enabled", "frozen", "tag_sha", "release", "journal"}
             and type(record.get("schema")) is int and record["schema"] == 1
             and type(record.get("enabled")) is bool and type(record.get("frozen")) is bool, "invalid-release-control")
     release = checked_release(record["release"])
-    require(expected is None or release == checked_release(expected), "inactive-release-manifest")
+    journal = record["journal"]
+    require(isinstance(journal, dict), "invalid-journal-authority")
+    if set(journal) == {"initialize"} and journal["initialize"] is True:
+        journal_id = None
+    else:
+        require(set(journal) == {"id"} and type(journal["id"]) is int and journal["id"] > 0,
+                "invalid-journal-authority")
+        journal_id = journal["id"]
     pinned = sha(record.get("tag_sha"))
+    return record, release, pinned, journal_id
+
+
+def live_release(api, expected=None, *, operational=True):
+    """Resolve the owner-controlled, data-only release ref without trusting workflow variables."""
+    branch = api.get("branches/" + RELEASE_REF)
+    require(branch.get("name") == RELEASE_REF and branch.get("protected") is True, "unprotected-release-control")
+    rules = api.get("rules/branches/" + RELEASE_REF)
+    require({"update", "deletion", "non_fast_forward"}.issubset({rule.get("type") for rule in rules}),
+            "incomplete-release-control-protection")
+    revision = sha(branch["commit"].get("sha"))
+    record, release, pinned, journal_id = release_record(api, revision)
+    require(expected is None or release == checked_release(expected), "inactive-release-manifest")
     obj = api.get("git/ref/tags/" + release["tag"]).get("object") or {}
     require(obj.get("type") == "commit" and obj.get("sha") == pinned, "inactive-release-tag")
     if operational:
         require(record["enabled"] and not record["frozen"], "release-disabled-or-frozen")
     require(api.get("branches/" + RELEASE_REF)["commit"]["sha"] == revision, "release-control-changed")
-    return revision, pinned, release
+    return revision, pinned, release, journal_id
+
+
+def require_first_journal(api, active):
+    """Refuse an initialization request if the protected history already bound this journal."""
+    revision, _, release, journal_id = active
+    require(journal_id is None, "journal-initialization-not-authorized")
+    seen = set()
+    while True:
+        require(revision not in seen and len(seen) < 1000, "unverified-journal-authority-history")
+        seen.add(revision)
+        commit = api.get("git/commits/" + revision)
+        parents = commit.get("parents")
+        require(commit.get("sha") == revision and isinstance(parents, list) and len(parents) <= 1,
+                "unverified-journal-authority-history")
+        if not parents:
+            return
+        revision = sha(parents[0].get("sha"))
+        _, previous, _, previous_id = release_record(api, revision)
+        require(previous["mode"] != release["mode"] or previous_id is None, "journal-already-bound-in-release-history")
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -251,13 +294,19 @@ def consistent_actor(raw, actor):
     )
 
 
+def normalized_attribution(value):
+    return "".join("-" if unicodedata.category(char) == "Pd" else char
+                   for char in unicodedata.normalize("NFKC", value) if unicodedata.category(char) != "Cf")
+
+
 def linked_human(account, raw, actor):
     if not human(account) or not consistent_actor(raw, actor):
         return False
     user = actor.get("user") or {}
     if user.get("databaseId") != account["id"] or user.get("login", "").lower() != account["login"].lower():
         return False
-    if AI_AUTHOR.fullmatch(unicodedata.normalize("NFKC", raw["name"]).strip()):
+    name = normalized_attribution(raw["name"]).strip()
+    if AI_AUTHOR.fullmatch(CREDIT_SUFFIX.sub("", name)):
         return False
     local, domain = raw["email"].lower().split("@")
     if domain == "users.noreply.github.com":
@@ -270,10 +319,16 @@ def linked_human(account, raw, actor):
 
 def verify_message(message):
     require(isinstance(message, str) and "\0" not in message and "\ufffd" not in message, "commit-message-unavailable")
-    normalized = "".join("-" if unicodedata.category(char) == "Pd" else char
-                         for char in unicodedata.normalize("NFKC", message) if unicodedata.category(char) != "Cf")
+    normalized = normalized_attribution(message)
     require(not COAUTHOR.search(normalized), "forbidden-coauthor")
-    require(not AI_CREDIT.search(normalized), "forbidden-ai-attribution")
+    for credit in AI_CREDIT.finditer(normalized):
+        value = credit["value"].strip(" \t*_\"\x60.!").lstrip("@")
+        value = CREDIT_SUFFIX.sub("", value).strip(" \t*_\"\x60")
+        explicit = re.match(r"(?:ai|assistant|agent)\b", credit["label"], re.IGNORECASE)
+        require(
+            not (AI_AUTHOR.fullmatch(value) or value == "AI" or (explicit and AMBIGUOUS_AI_LABEL.fullmatch(value))),
+            "forbidden-ai-attribution",
+        )
 
 
 def verify_attribution(commit, api):

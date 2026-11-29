@@ -21,7 +21,7 @@ MANIFEST = {"tag": "attribution-publisher-v1", "epoch": "v1", "dispatcher_blob":
 PR = {"pr": 12, "head": HEAD, "head_repo": guard.REPOSITORY_ID, "base": BASE,
       "sha": CANDIDATE, "parent": BASE, "tree": TREE, "draft": False}
 RECORD = {"pr": PR, "result": "success", "evidence": {"commits": [HEAD], "guard_delta": None}}
-ACTIVE = ("f" * 40, HEAD, MANIFEST)
+ACTIVE = ("f" * 40, HEAD, MANIFEST, 24)
 MARKER, _ = publisher.wanted(ACTIVE, BASE, CANDIDATE, [RECORD])
 
 
@@ -112,7 +112,7 @@ class ReleaseTests(unittest.TestCase):
                                                              "type": "blob", "mode": "100644"}]}]
         with patch.dict(os.environ, env, clear=True), patch.object(guard, "live_release", return_value=ACTIVE):
             publisher.require_publisher(api, MANIFEST)
-        with patch.dict(os.environ, env, clear=True), patch.object(guard, "live_release", return_value=(BASE, TREE, MANIFEST)):
+        with patch.dict(os.environ, env, clear=True), patch.object(guard, "live_release", return_value=(BASE, TREE, MANIFEST, 24)):
             api.get.side_effect = [{"object": {"type": "commit", "sha": HEAD}}, {"sha": HEAD, "tree": {"sha": TREE}},
                                    {"truncated": False, "tree": [{"path": guard.PUBLISHER_WORKFLOW,
                                                                  "type": "blob", "mode": "100644"}]}]
@@ -203,7 +203,8 @@ class ReleaseTests(unittest.TestCase):
 
     def test_active_release_rejects_wrong_epoch_pin_and_frozen_or_disabled_state(self):
         api = Mock()
-        record = {"schema": 1, "enabled": True, "frozen": False, "tag_sha": HEAD, "release": MANIFEST}
+        record = {"schema": 1, "enabled": True, "frozen": False, "tag_sha": HEAD,
+                  "release": MANIFEST, "journal": {"id": ACTIVE[3]}}
 
         def get(path):
             if path == "branches/" + guard.RELEASE_REF:
@@ -222,6 +223,13 @@ class ReleaseTests(unittest.TestCase):
             return {"object": {"sha": HEAD, "type": "commit"}}
         api.get.side_effect = get
         self.assertEqual(guard.live_release(api, MANIFEST), ACTIVE)
+        for invalid in ({}, {"initialize": False}, {"id": 0}, {"id": True}, {"initialize": True, "id": 24}):
+            with self.subTest(journal=invalid), self.assertRaisesRegex(guard.EvidenceError, "invalid-journal-authority"):
+                record["journal"] = invalid
+                guard.live_release(api, MANIFEST)
+        record["journal"] = {"initialize": True}
+        self.assertEqual(guard.live_release(api, MANIFEST), (*ACTIVE[:3], None))
+        record["journal"] = {"id": ACTIVE[3]}
         with self.assertRaisesRegex(guard.EvidenceError, "inactive-release-manifest"):
             guard.live_release(api, dict(MANIFEST, epoch="old"))
         record["tag_sha"] = TREE
@@ -255,8 +263,9 @@ class DecisionTests(unittest.TestCase):
 
     def test_digest_tracks_base_version_and_same_sha_membership(self):
         self.assertEqual(publisher.wanted(ACTIVE, BASE, CANDIDATE, [RECORD]), (MARKER, "success"))
-        self.assertNotEqual(publisher.wanted((*ACTIVE[:2], dict(MANIFEST, epoch="next")), BASE, CANDIDATE, [RECORD])[0], MARKER)
-        self.assertNotEqual(publisher.wanted((ACTIVE[0], TREE, MANIFEST), BASE, CANDIDATE, [RECORD])[0], MARKER)
+        self.assertNotEqual(publisher.wanted((*ACTIVE[:2], dict(MANIFEST, epoch="next"), ACTIVE[3]),
+                                                 BASE, CANDIDATE, [RECORD])[0], MARKER)
+        self.assertNotEqual(publisher.wanted((ACTIVE[0], TREE, MANIFEST, ACTIVE[3]), BASE, CANDIDATE, [RECORD])[0], MARKER)
         self.assertNotEqual(publisher.wanted(ACTIVE, HEAD, CANDIDATE, [RECORD])[0], MARKER)
         compatible = dict(RECORD, pr=dict(PR, pr=20))
         conflicting = {"pr": dict(PR, pr=20), "result": "failure", "reason": "policy-failed"}
@@ -337,13 +346,14 @@ class DecisionTests(unittest.TestCase):
 
     def test_human_preflight_binds_receipt_check_and_incumbent_success(self):
         release = dict(MANIFEST, mode="enforced")
+        active_release = (*ACTIVE[:2], release, ACTIVE[3])
         state = (BASE, [PR], {CANDIDATE: [RECORD]})
-        marker, _ = publisher.wanted((*ACTIVE[:2], release), BASE, CANDIDATE, [RECORD])
+        marker, _ = publisher.wanted(active_release, BASE, CANDIDATE, [RECORD])
         api = Mock()
         api.get.return_value = {"mergeable": True, "head": {"sha": HEAD}, "base": {"ref": "main"}}
         api.pages.return_value = ([], [])
         api.request.return_value = ({"id": guard.OWNER_ID, "login": "im-tnyx", "type": "User"}, "")
-        with patch.object(guard, "live_release", return_value=(*ACTIVE[:2], release)) as active, patch.object(
+        with patch.object(guard, "live_release", return_value=active_release) as active, patch.object(
             publisher, "decisions", return_value=state
         ), patch.object(
             publisher, "check_state", return_value=check(marker)
@@ -367,15 +377,109 @@ class DecisionTests(unittest.TestCase):
             with self.assertRaisesRegex(guard.EvidenceError, "unresolved-publisher-journal"):
                 publisher.preflight(api, release, 12, "Exact squash message")
             journal.return_value = (check(), {CANDIDATE})
-            active.side_effect = [(*ACTIVE[:2], release), (CANDIDATE, ACTIVE[1], release)]
+            active.side_effect = [active_release, (CANDIDATE, *active_release[1:])]
             with self.assertRaisesRegex(guard.EvidenceError, "release-control-changed"):
                 publisher.preflight(api, release, 12, "Exact squash message")
 
 
 class ReconciliationTests(unittest.TestCase):
+    def test_missing_or_replaced_established_journal_blocks_all_writes(self):
+        api = Mock()
+        state = (BASE, [PR], {CANDIDATE: [RECORD]})
+        with patch.object(publisher, "read_journal", return_value=(None, set())) as read:
+            with self.assertRaisesRegex(guard.EvidenceError, "established-publisher-journal-missing"):
+                publisher.publish_snapshot(api, ACTIVE, state, Mock(), Mock())
+            read.return_value = (dict(check(), id=99), set())
+            with self.assertRaisesRegex(guard.EvidenceError, "established-publisher-journal-id-changed"):
+                publisher.publish_snapshot(api, ACTIVE, state, Mock(), Mock())
+        api.repo.assert_not_called()
+
+    def test_initialization_only_creates_an_empty_journal_for_current_authority(self):
+        api = Mock()
+        initial = (*ACTIVE[:3], None)
+        name = publisher.SHADOW_CHECK
+        marker = publisher.JOURNAL_INIT + guard.digest([name, initial[0], initial[1]])
+        initialized = dict(check(marker), output={"text": "[]"})
+        still_active = Mock()
+        with patch.object(publisher, "check_state", side_effect=[None, initialized, initialized]):
+            self.assertEqual(publisher.initialize_journal(api, initial, still_active), 24)
+            self.assertEqual(publisher.initialize_journal(api, initial, still_active), 24)
+        api.repo.assert_called_once()
+        method, route, payload = api.repo.call_args.args
+        self.assertEqual((method, route, payload["head_sha"], payload["name"]),
+                         ("POST", "check-runs", guard.BASELINE, publisher.journal_name(name)))
+        self.assertEqual(payload["output"]["text"], "[]")
+        with self.assertRaisesRegex(guard.EvidenceError, "journal-initialization-not-authorized"):
+            publisher.initialize_journal(api, ACTIVE, still_active)
+        established = dict(check("rfc92-journal:" + guard.digest([])), output={"text": "[]"})
+        with patch.object(publisher, "check_state", return_value=established), self.assertRaisesRegex(
+            guard.EvidenceError, "publisher-journal-already-exists"
+        ):
+            publisher.initialize_journal(api, initial, still_active)
+        api.repo.assert_called_once()
+
+    def test_initialization_run_never_scans_or_publishes_pr_verdicts(self):
+        initial = (*ACTIVE[:3], None)
+        env = {"SOURCE_RUN": "29", "SOURCE_SHA": BASE,
+               "VALIDATION_DIGEST": guard.digest([initial, None])}
+        with patch.dict(os.environ, env, clear=True), patch.object(
+            guard, "GitHub"
+        ), patch.object(publisher, "require_publisher", return_value=initial), patch.object(
+            publisher, "dispatcher_evidence"
+        ), patch.object(guard, "live_release", return_value=initial), patch.object(
+            guard, "require_first_journal"
+        ) as authority, patch.object(
+            publisher, "decisions"
+        ) as decisions, patch.object(publisher, "app_token") as credential, patch.object(
+            publisher, "initialize_journal"
+        ) as bootstrap, patch.object(publisher, "publish_snapshot") as publish:
+            publisher.run_release(MANIFEST, "publish")
+        bootstrap.assert_called_once()
+        authority.assert_called_once()
+        self.assertIs(bootstrap.call_args.args[0], credential.return_value)
+        decisions.assert_not_called()
+        publish.assert_not_called()
+        enforced = dict(MANIFEST, mode="enforced")
+        with patch.object(guard, "live_release", return_value=(*ACTIVE[:2], enforced, None)), \
+                self.assertRaisesRegex(guard.EvidenceError, "publisher-journal-initialization-only"):
+            publisher.preflight(Mock(), enforced, 12, "Exact squash message")
+
+    def test_protected_control_history_prevents_reinitializing_a_bound_mode(self):
+        initial = (*ACTIVE[:3], None)
+        api = Mock()
+        history = [
+            {"sha": initial[0], "parents": [{"sha": BASE}]},
+            {"sha": BASE, "parents": [{"sha": TREE}]},
+            {"sha": TREE, "parents": []},
+        ]
+        other_mode = dict(MANIFEST, mode="enforced")
+        api.get.side_effect = history
+        with patch.object(guard, "release_record", side_effect=[
+            ({}, other_mode, HEAD, 17), ({}, MANIFEST, HEAD, 9),
+        ]), self.assertRaisesRegex(guard.EvidenceError, "journal-already-bound-in-release-history"):
+            guard.require_first_journal(api, initial)
+        api.get.side_effect = history
+        with patch.object(guard, "release_record", side_effect=[
+            ({}, other_mode, HEAD, 17), ({}, MANIFEST, HEAD, None),
+        ]):
+            guard.require_first_journal(api, initial)
+        api.get.side_effect = [{"sha": initial[0], "parents": [{"sha": BASE}, {"sha": TREE}]}]
+        with self.assertRaisesRegex(guard.EvidenceError, "unverified-journal-authority-history"):
+            guard.require_first_journal(api, initial)
+
+    def test_seal_bound_initial_journal_even_without_active_candidates(self):
+        row = check(publisher.JOURNAL_INIT + "1" * 64)
+        with patch.object(publisher, "journal_state", return_value=(row, set())) as read, patch.object(
+            publisher, "persist_journal"
+        ) as seal:
+            api, current = Mock(), Mock()
+            publisher.publish_snapshot(api, ACTIVE, (BASE, [], {}), current, Mock())
+        read.assert_called_once_with(api, publisher.SHADOW_CHECK, ACTIVE[3])
+        seal.assert_called_once_with(api, publisher.SHADOW_CHECK, row, set(), current)
+
     def test_success_is_journaled_before_any_check_write(self):
         calls = Mock()
-        with patch.object(publisher, "journal_state", return_value=(None, set())), patch.object(
+        with patch.object(publisher, "journal_state", return_value=(check(), set())), patch.object(
             publisher, "persist_journal", side_effect=lambda *args: calls.journal(args[3])
         ), patch.object(publisher, "reconcile", side_effect=lambda *args, **kwargs: calls.check(args[1], args[4])):
             publisher.publish_snapshot(Mock(), ACTIVE, (BASE, [PR], {CANDIDATE: [RECORD]}), Mock(), Mock())
@@ -398,11 +502,31 @@ class ReconciliationTests(unittest.TestCase):
     def test_unconfirmed_removed_candidate_stays_tracked_and_blocks_success(self):
         with patch.object(publisher, "journal_state", return_value=(check(), {HEAD})), patch.object(
             publisher, "check_state", return_value=None
-        ), patch.object(publisher, "persist_journal") as journal, patch.object(publisher, "reconcile") as publish:
+        ), patch.object(publisher, "persist_journal") as journal:
+            api = Mock()
+            api.repo.side_effect = guard.EvidenceError("github-response-unavailable")
             with self.assertRaisesRegex(guard.EvidenceError, "unconfirmed-removed-candidate"):
-                publisher.publish_snapshot(Mock(), ACTIVE, (BASE, [PR], {CANDIDATE: [RECORD]}), Mock(), Mock())
+                publisher.publish_snapshot(api, ACTIVE, (BASE, [PR], {CANDIDATE: [RECORD]}), Mock(), Mock())
         journal.assert_not_called()
-        publish.assert_not_called()
+        api.repo.assert_called_once()
+        self.assertEqual(api.repo.call_args.args[2]["head_sha"], HEAD)
+        self.assertEqual(api.repo.call_args.args[2]["conclusion"], "failure")
+
+    def test_missing_orphan_is_pruned_only_after_one_red_write_and_readback(self):
+        api = Mock()
+        name = publisher.SHADOW_CHECK
+        marker = "rfc92-removed:" + guard.digest([guard.REPOSITORY_ID, name, HEAD])
+        red = dict(check(marker, result="failure"), head_sha=HEAD, name=name)
+        old_journal = check()
+        with patch.object(publisher, "journal_state", return_value=(old_journal, {HEAD})), patch.object(
+            publisher, "check_state", side_effect=[None, red]
+        ) as read, patch.object(publisher, "persist_journal") as journal:
+            current = Mock()
+            publisher.publish_snapshot(api, ACTIVE, (BASE, [], {}), current, Mock())
+        self.assertEqual([call.args for call in read.call_args_list], [(api, HEAD, name), (api, HEAD, name)])
+        api.repo.assert_called_once()
+        self.assertEqual(api.repo.call_args.args[2]["conclusion"], "failure")
+        journal.assert_called_once_with(api, name, old_journal, set(), current)
 
     @patch.object(publisher, "check_state", side_effect=[check(), check()])
     def test_uncertain_red_requires_confirmed_readback(self, _):

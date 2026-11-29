@@ -18,6 +18,7 @@ APP_ID = 5032971
 CHECK = "Commit attribution guard"
 SHADOW_CHECK = "Commit attribution guard (shadow)"
 JOURNAL = "Attribution / publisher journal"
+JOURNAL_INIT = "rfc92-journal-init:"
 TRIGGERS = {"pull_request_target", "workflow_run", "workflow_dispatch"}
 ROOT = Path(__file__).resolve().parent
 
@@ -313,7 +314,7 @@ def journal_name(name):
     return JOURNAL + (" (shadow)" if name == SHADOW_CHECK else "")
 
 
-def journal_state(api, name):
+def read_journal(api, name):
     row = check_state(api, guard.BASELINE, journal_name(name))
     if row is None:
         return None, set()
@@ -321,17 +322,32 @@ def journal_state(api, name):
         values = json.loads((row.get("output") or {})["text"])
         guard.require(isinstance(values, list) and len(values) <= 1000, "invalid-publisher-journal")
         ids = {guard.sha(value) for value in values}
-        guard.require(values == sorted(ids) and matches(row, "rfc92-journal:" + guard.digest(values), "success"),
+        marker = row.get("external_id")
+        valid = marker == "rfc92-journal:" + guard.digest(values) or (
+            not ids and isinstance(marker, str) and marker.startswith(JOURNAL_INIT)
+            and guard.DIGEST.fullmatch(marker.removeprefix(JOURNAL_INIT))
+        )
+        guard.require(values == sorted(ids) and valid and matches(row, marker, "success"),
                       "invalid-publisher-journal")
         return row, ids
     except (KeyError, TypeError, ValueError):
         raise guard.EvidenceError("invalid-publisher-journal") from None
 
 
-def persist_journal(api, name, row, ids, still_current):
+def journal_state(api, name, expected_id):
+    guard.require(expected_id is not None, "publisher-journal-initialization-only")
+    row, ids = read_journal(api, name)
+    guard.require(row is not None, "established-publisher-journal-missing")
+    guard.require(row["id"] == expected_id, "established-publisher-journal-id-changed")
+    return row, ids
+
+
+def persist_journal(api, name, row, ids, still_current, *, initial_marker=None):
+    guard.require(row is not None or initial_marker is not None, "journal-initialization-not-authorized")
+    guard.require(initial_marker is None or not ids, "nonempty-initial-journal")
     values = sorted(ids)
     guard.require(len(values) <= 1000, "publisher-journal-capacity-exceeded")
-    marker = "rfc92-journal:" + guard.digest(values)
+    marker = initial_marker or "rfc92-journal:" + guard.digest(values)
     still_current()
     if matches(row, marker, "success"):
         return row
@@ -340,30 +356,42 @@ def persist_journal(api, name, row, ids, still_current):
         "output": {"title": "Publisher reconciliation journal", "summary": "Internal publication inventory.",
                    "text": json.dumps(values, separators=(",", ":"))},
     })
-    guard.require(matches(observed, marker, "success")
+    guard.require(matches(observed, marker, "success") and (row is None or row["id"] == observed["id"])
                   and (observed.get("output") or {}).get("text") == json.dumps(values, separators=(",", ":")),
                   "unconfirmed-publisher-journal-write")
     return observed
+
+
+def initialize_journal(api, active, still_active):
+    guard.require(active[3] is None, "journal-initialization-not-authorized")
+    name = SHADOW_CHECK if active[2]["mode"] == "shadow" else CHECK
+    marker = JOURNAL_INIT + guard.digest([name, active[0], active[1]])
+    row, ids = read_journal(api, name)
+    guard.require(not ids and (row is None or matches(row, marker, "success")), "publisher-journal-already-exists")
+    initialized = persist_journal(api, name, row, set(), still_active, initial_marker=marker)
+    print(f"Journal initialization confirmed at check {initialized['id']}. Owner binding required before publication.")
+    return initialized["id"]
 
 
 def publish_snapshot(api, active, state, still_current, still_active):
     release = active[2]
     base, _, by_sha = state
     name = SHADOW_CHECK if release["mode"] == "shadow" else CHECK
-    journal, tracked = journal_state(api, name)
+    journal, tracked = journal_state(api, name, active[3])
     settled = set()
     unresolved = set()
     # Remove orphaned successes and apply explicit failures before allowing a new success.
     for oid in sorted(tracked - by_sha.keys()):
-        still_current()
-        row = check_state(api, oid, name)
-        if row is None:
-            # The previous write can be ambiguous. Remember it for a later reconciliation.
-            unresolved.add(oid)
-            continue
         marker = "rfc92-removed:" + guard.digest([guard.REPOSITORY_ID, name, oid])
-        reconcile(api, oid, name, marker, "failure", still_current, still_active=still_active)
-        settled.add(oid)
+        try:
+            # Resolve existing state and make at most one red write. Delay pruning until canonical read-back.
+            reconcile(api, oid, name, marker, "failure", still_current, still_active=still_active)
+        except guard.EvidenceError as exc:
+            if str(exc) != "unconfirmed-check-write":
+                raise
+            unresolved.add(oid)
+        else:
+            settled.add(oid)
     successes = {}
     for oid, records in sorted(by_sha.items()):
         marker, outcome = wanted(active, base, oid, records)
@@ -378,7 +406,7 @@ def publish_snapshot(api, active, state, still_current, still_active):
             persist_journal(api, name, journal, retained, still_current)
         raise guard.EvidenceError("unconfirmed-removed-candidate")
     pending = retained | successes.keys()
-    if pending != tracked:
+    if pending != tracked or journal["external_id"].startswith(JOURNAL_INIT):
         persist_journal(api, name, journal, pending, still_current)
     for oid, marker in successes.items():
         reconcile(api, oid, name, marker, "success", still_current, still_active=still_active)
@@ -506,7 +534,11 @@ def run_release(release, operation):
         source = int(raw)
         source_sha = guard.sha(os.environ.get("SOURCE_SHA"))
         dispatcher_evidence(api, release, source, source_sha, wait=(operation == "validate"))
-        state = decisions(api, release)
+        if active[3] is None:
+            guard.require_first_journal(api, active)
+            state = None
+        else:
+            state = decisions(api, release)
         snapshot = guard.digest([active, state])
         def still_active():
             guard.require(guard.live_release(api, release) == active, "release-control-changed")
@@ -519,6 +551,9 @@ def run_release(release, operation):
         guard.require(operation == "publish" and snapshot == os.environ.get("VALIDATION_DIGEST"),
                       "validation-snapshot-changed")
         app = app_token(os.environ.pop("ATTRIBUTION_APP_PEM", None), release)
+        if active[3] is None:
+            initialize_journal(app, active, still_active)
+            return
 
         def still_current():
             still_active()
@@ -536,13 +571,14 @@ def preflight(api, release, number, message):
     release = guard.checked_release(release)
     active = guard.live_release(api, release)
     guard.require(release["mode"] == "enforced", "non-enforcing-release")
+    guard.require(active[3] is not None, "publisher-journal-initialization-only")
     state = decisions(api, release)
     base, prs, by_sha = state
     selected = [row for row in prs if row["pr"] == number]
     guard.require(len(selected) == 1 and selected[0]["draft"] is False, "missing-ready-pr")
     pr = selected[0]
     guard.require(pr["sha"] in by_sha, "missing-merge-candidate")
-    journal, tracked = journal_state(api, CHECK)
+    journal, tracked = journal_state(api, CHECK, active[3])
     guard.require(journal is not None and pr["sha"] in tracked and not (tracked - by_sha.keys()),
                   "unresolved-publisher-journal")
     marker, result = wanted(active, base, pr["sha"], by_sha[pr["sha"]])
@@ -576,7 +612,7 @@ def preflight(api, release, number, message):
     }, datetime.now(timezone.utc))
     guard.require(decisions(api, release) == state, "pr-changed-after-preflight")
     guard.require(matches(check_state(api, pr["sha"], CHECK), marker, "success"), "check-changed-after-preflight")
-    guard.require(journal_state(api, CHECK) == (journal, tracked), "journal-changed-after-preflight")
+    guard.require(journal_state(api, CHECK, active[3]) == (journal, tracked), "journal-changed-after-preflight")
     require_resolved_threads(api, number)
     guard.require(guard.live_release(api, release) == active, "release-control-changed")
     return {"pr": number, "base": base, "head": pr["head"], "checked_sha": pr["sha"], "receipt": receipt_id}
