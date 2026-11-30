@@ -24,7 +24,6 @@ jobs:
           TOKEN = os.environ["GH_TOKEN"]
           HEAD = "3073465fc1f51ebed397a9b58295ed7bce368265"
           BASE = "9462b7528908e0ee97dac2a7bb9f533c67f2b7b9"
-          MERGE = "ee7473f9f2959744669b71ff8e5f4974dd2aaa84"
           TARGET = "test/gate-2a3-actor-target"
           def request(path, payload=None):
               raw = None if payload is None else json.dumps(payload).encode()
@@ -49,8 +48,9 @@ jobs:
               p = get("pulls/133")
               require(p["state"] == "open" and not p["merged"] and p["head"]["sha"] == HEAD and p["base"]["ref"] == TARGET, "fixture changed")
               require(get("git/ref/heads/" + TARGET)["object"]["sha"] == BASE, "target changed")
-              require(get("git/ref/pull/133/merge")["object"]["sha"] == p["merge_commit_sha"] == MERGE, "candidate changed")
-              c = get("git/commits/" + MERGE)
+              candidate = p["merge_commit_sha"]
+              require(get("git/ref/pull/133/merge")["object"]["sha"] == candidate, "candidate changed")
+              c = get("git/commits/" + candidate)
               require([x["sha"] for x in c["parents"]] == [BASE, HEAD], "candidate parents changed")
               rules = pages("rulesets")
               matches = [r for r in rules if r["name"] == "gate-6-15-source-verification"]
@@ -65,20 +65,24 @@ jobs:
               require(rule["conditions"]["ref_name"] == {"include": ["refs/heads/" + TARGET], "exclude": []}, "source rule target changed")
               require(rule["rules"] == [{"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": True, "do_not_enforce_on_create": False, "required_status_checks": [{"context": "Commit attribution guard", "integration_id": 5032971}]}}], "source rule changed")
               for p in pages("pulls?state=open&base=main"):
-                  require(MERGE not in [p["head"]["sha"], p.get("merge_commit_sha")], "candidate shared by main PR")
+                  require(not {HEAD, candidate}.intersection([p["head"]["sha"], p.get("merge_commit_sha")]), "candidate shared by main PR")
                   if p.get("merge_commit_sha"):
-                      require(get("git/ref/pull/" + str(p["number"]) + "/merge")["object"]["sha"] != MERGE, "main ref collision")
-              require(get("git/ref/heads/main")["object"]["sha"] != MERGE, "candidate is main")
+                      require(get("git/ref/pull/" + str(p["number"]) + "/merge")["object"]["sha"] not in {HEAD, candidate}, "main ref collision")
+              require(get("git/ref/heads/main")["object"]["sha"] not in {HEAD, candidate}, "candidate is main")
               for name in ["static", "Governance / Python, links and commit attribution"]:
                   checks = pages("commits/" + HEAD + "/check-runs?filter=all&check_name=" + urllib.parse.quote(name), "check_runs")
                   require(len(checks) == 1 and checks[0]["app"]["id"] == 15368 and checks[0]["conclusion"] == "success" and checks[0]["status"] == "completed", "incumbent check missing or ambiguous")
+              print(json.dumps({"observed_candidate": candidate, "head": HEAD, "base": BASE}))
           verify()
-          require(not [r for r in pages("commits/" + MERGE + "/check-runs?filter=all", "check_runs") if r["name"] == "Commit attribution guard"], "verdict already present")
-          status, row = request("check-runs", {"name": "Commit attribution guard", "head_sha": MERGE, "status": "completed", "conclusion": "success", "external_id": "gate-6-15-pr133-wrong-source-v1", "output": {"title": "Disposable source verification", "summary": "GitHub Actions fixture for required App source inspection."}})
-          require(status == 201 and row["app"]["id"] == 15368 and row["head_sha"] == MERGE, "unexpected created check")
+          require(not [r for r in pages("commits/" + HEAD + "/check-runs?filter=all", "check_runs") if r["name"] == "Commit attribution guard"], "verdict already present")
+          status, row = request("check-runs", {"name": "Commit attribution guard", "head_sha": HEAD, "status": "completed", "conclusion": "success", "external_id": "gate-6-15-pr133-head-wrong-source-final", "output": {"title": "Disposable source verification", "summary": "GitHub Actions fixture for required App source inspection."}})
+          require(status == 201 and row["app"]["id"] == 15368 and row["head_sha"] == HEAD, "unexpected created check")
           verify()
-          rows = [r for r in pages("commits/" + MERGE + "/check-runs?filter=all", "check_runs") if r["name"] == "Commit attribution guard"]
+          rows = [r for r in pages("commits/" + HEAD + "/check-runs?filter=all", "check_runs") if r["name"] == "Commit attribution guard"]
           require(len(rows) == 1 and rows[0]["id"] == row["id"] and rows[0]["app"]["id"] == 15368 and rows[0]["conclusion"] == "success", "read-back ambiguous")
-          print(json.dumps({"pr": 133, "sha": MERGE, "check_id": row["id"], "source_id": row["app"]["id"]}))
+          suite = get("check-suites/" + str(rows[0]["check_suite"]["id"]))
+          suites = pages("commits/" + HEAD + "/check-suites", "check_suites")
+          require(suite["head_sha"] == HEAD and suite["app"]["id"] == 15368, "unexpected check suite")
+          print(json.dumps({"pr": 133, "sha": HEAD, "check_id": row["id"], "source_id": row["app"]["id"], "suite": {k: suite.get(k) for k in ["id", "head_sha", "head_branch", "status", "conclusion", "pull_requests", "latest_check_runs_count", "check_runs_url"]}, "actions_suite_inventory": [{k: v.get(k) for k in ["id", "head_sha", "head_branch", "status", "conclusion", "pull_requests", "check_runs_url"]} for v in suites if v["app"]["id"] == 15368], "assessment": "INCONCLUSIVE pending owner verification of suite eligibility and explicit source rejection; no retries"}))
           
           PY
