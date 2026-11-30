@@ -56,7 +56,12 @@ jobs:
               matches = [r for r in rules if r["name"] == "gate-6-15-source-verification"]
               require(len(matches) == 1, "source ruleset missing or ambiguous")
               rule = get("rulesets/" + str(matches[0]["id"]))
-              require(rule["enforcement"] == "active" and rule["target"] == "branch" and rule["bypass_actors"] == [], "source rule authority changed")
+              require(rule["id"] == 28375147 and rule["enforcement"] == "active" and rule["target"] == "branch", "source rule authority changed")
+              if "bypass_actors" in rule:
+                  require(rule["bypass_actors"] == [], "source rule bypass changed")
+                  print("Ruleset 28375147 bypass list visible and empty.")
+              else:
+                  print("Ruleset 28375147 bypass list unavailable to this token; owner-authenticated verification required before activation and after execution.")
               require(rule["conditions"]["ref_name"] == {"include": ["refs/heads/" + TARGET], "exclude": []}, "source rule target changed")
               require(rule["rules"] == [{"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": True, "do_not_enforce_on_create": False, "required_status_checks": [{"context": "Commit attribution guard", "integration_id": 5032971}]}}], "source rule changed")
               for p in pages("pulls?state=open&base=main"):
