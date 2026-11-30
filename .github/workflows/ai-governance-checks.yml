@@ -6,7 +6,7 @@ name: AI governance checks
 # NEVER execute untrusted PR code using pull_request_target.
 on:
   pull_request:
-    branches: [main]
+    branches: [main, test/rfc92-sync-target]
   workflow_dispatch:
 
 permissions:
