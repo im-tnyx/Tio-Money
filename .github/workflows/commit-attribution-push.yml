@@ -1,0 +1,39 @@
+name: Branch attribution CI
+
+on:
+  push:
+    branches: ['**']
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Attribution / branch commit range
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Verify deletion event
+        if: github.event.deleted
+        run: |
+          python3 -I -S - <<'PY'
+          import json
+          import os
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as stream:
+              event = json.load(stream)
+          if event["after"] != "0" * 40 or event["repository"]["id"] != 1462654174:
+              raise SystemExit("Invalid branch deletion")
+          print("Branch deletion recorded. No commit verdict issued.")
+          PY
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: "!github.event.deleted"
+        with:
+          ref: ${{ github.event.after }}
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+      - name: Scan the complete introduced range
+        if: "!github.event.deleted"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -S scripts/security/attribution_guard.py branch

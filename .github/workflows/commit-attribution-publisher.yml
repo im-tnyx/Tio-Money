@@ -1,0 +1,20 @@
+name: Attribution / publisher registration
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        required: true
+        type: string
+      source_sha:
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  registration:
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    steps:
+      - run: exit 1
