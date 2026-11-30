@@ -594,12 +594,13 @@ def preflight(api, release, number, message):
     guard.require(len(selected) == 1 and selected[0]["draft"] is False, "missing-ready-pr")
     pr = selected[0]
     guard.require(pr["sha"] in by_sha, "missing-merge-candidate")
+    marker, result = wanted(active, base, pr["sha"], by_sha[pr["sha"]])
+    guard.require(result == "success", "missing-current-trusted-success")
+    guard.require(matches(check_state(api, pr["sha"], CHECK), marker, result),
+                  "candidate-reconciliation-required")
     journal, tracked = journal_state(api, CHECK, active[3])
     guard.require(journal is not None and pr["sha"] in tracked and not (tracked - by_sha.keys()),
                   "unresolved-publisher-journal")
-    marker, result = wanted(active, base, pr["sha"], by_sha[pr["sha"]])
-    guard.require(result == "success" and matches(check_state(api, pr["sha"], CHECK), marker, result),
-                  "missing-current-trusted-success")
     detail = api.get(f"pulls/{number}")
     guard.require(detail.get("mergeable") is True and detail["head"]["sha"] == pr["head"]
                   and detail["base"]["ref"] == "main" and not detail.get("auto_merge"), "pr-merge-state-changed")
@@ -656,16 +657,35 @@ def require_resolved_threads(api, number):
     raise guard.EvidenceError("incomplete-review-thread-evidence")
 
 
+def prepare_merge_request(api, release, number, message):
+    """Prepare an exact squash payload after preflight, without sending a merge."""
+    title, _, body = message.partition("\n\n")
+    guard.require(bool(title) and "\n" not in title and "\r" not in message
+                  and message == title + ("\n\n" + body if body else ""),
+                  "noncanonical-squash-message")
+    receipt = preflight(api, release, number, message)
+    return {
+        "preflight": receipt,
+        "message_sha256": guard.message_digest(message),
+        "request": {
+            "method": "PUT", "path": f"repos/{guard.REPOSITORY}/pulls/{number}/merge",
+            "body": {"sha": receipt["head"], "merge_method": "squash",
+                     "commit_title": title, "commit_message": body},
+        },
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     renderer = sub.add_parser("render")
     renderer.add_argument("--manifest", type=Path, required=True)
     sub.add_parser("dispatch")
-    check = sub.add_parser("preflight")
-    check.add_argument("--manifest", type=Path, required=True)
-    check.add_argument("--pr", type=int, required=True)
-    check.add_argument("--message", type=Path, required=True)
+    for command in ("preflight", "prepare-merge-request"):
+        check = sub.add_parser(command)
+        check.add_argument("--manifest", type=Path, required=True)
+        check.add_argument("--pr", type=int, required=True)
+        check.add_argument("--message", type=Path, required=True)
     args = parser.parse_args()
     if args.command == "dispatch":
         dispatch(guard.GitHub(os.environ.get("GH_TOKEN")))
@@ -676,7 +696,8 @@ def main():
         else:
             with args.message.open(encoding="utf-8", newline="") as message:
                 text = message.read()
-            print(json.dumps(preflight(guard.GitHub(os.environ.get("GH_TOKEN")), manifest, args.pr, text)))
+            operation = preflight if args.command == "preflight" else prepare_merge_request
+            print(json.dumps(operation(guard.GitHub(os.environ.get("GH_TOKEN")), manifest, args.pr, text)))
 
 
 if __name__ == "__main__":

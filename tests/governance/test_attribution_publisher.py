@@ -411,7 +411,7 @@ class DecisionTests(unittest.TestCase):
             publisher, "decisions", return_value=state
         ), patch.object(
             publisher, "check_state", return_value=check(marker)
-        ), patch.object(
+        ) as trusted, patch.object(
             publisher, "journal_state", return_value=(check(), {CANDIDATE})
         ) as journal, patch.object(
             publisher, "exact_checks", return_value=[check(source=guard.GITHUB_ACTIONS_ID)]
@@ -423,6 +423,11 @@ class DecisionTests(unittest.TestCase):
             result = publisher.preflight(api, release, 12, "Exact squash message")
             self.assertEqual(result, {"pr": 12, "base": BASE, "head": HEAD, "checked_sha": CANDIDATE, "receipt": 73})
             self.assertEqual(receipt.call_args.args[2]["message_sha256"], guard.message_digest("Exact squash message"))
+            for observed in (None, check("old-candidate-digest"), check(marker, result="failure")):
+                trusted.return_value = observed
+                with self.assertRaisesRegex(guard.EvidenceError, "candidate-reconciliation-required"):
+                    publisher.preflight(api, release, 12, "Exact squash message")
+            trusted.return_value = check(marker)
             incumbent.return_value = [check(source=guard.GITHUB_ACTIONS_ID, result="failure")]
             with self.assertRaisesRegex(guard.EvidenceError, "incumbent-check"):
                 publisher.preflight(api, release, 12, "Exact squash message")
@@ -436,7 +441,56 @@ class DecisionTests(unittest.TestCase):
                 publisher.preflight(api, release, 12, "Exact squash message")
 
 
+class MergeRequestTests(unittest.TestCase):
+    def test_exact_payload_has_no_implicit_pr_suffix_and_never_sends(self):
+        api = Mock()
+        receipt = {"pr": 132, "head": HEAD, "base": BASE, "checked_sha": CANDIDATE, "receipt": 73}
+        for message in ("docs: clarify attribution merge-hold recovery", "Title\n\nExact body\n"):
+            with self.subTest(message=message), patch.object(publisher, "preflight", return_value=receipt) as preflight:
+                prepared = publisher.prepare_merge_request(api, MANIFEST, 132, message)
+                preflight.assert_called_once_with(api, MANIFEST, 132, message)
+                payload = prepared["request"]["body"]
+                reconstructed = payload["commit_title"] + ("\n\n" + payload["commit_message"] if payload["commit_message"] else "")
+                self.assertEqual(reconstructed, message)
+                self.assertEqual(prepared["message_sha256"], guard.message_digest(message))
+                self.assertEqual(payload["sha"], HEAD)
+                self.assertEqual(payload["merge_method"], "squash")
+                self.assertEqual(prepared["request"]["path"], "repos/im-tnyx/Tio-Money/pulls/132/merge")
+        self.assertEqual(api.mock_calls, [])
+
+    def test_preflight_failure_produces_no_merge_request(self):
+        api = Mock()
+        with patch.object(publisher, "preflight", side_effect=guard.EvidenceError("candidate-reconciliation-required")):
+            with self.assertRaisesRegex(guard.EvidenceError, "candidate-reconciliation-required"):
+                publisher.prepare_merge_request(api, MANIFEST, 132, "Exact title")
+        self.assertEqual(api.mock_calls, [])
+
+    def test_ambiguous_line_endings_fail_before_preflight(self):
+        with patch.object(publisher, "preflight") as preflight:
+            for message in ("", "Title\n", "Title\r\n\r\nBody", "Title\n\n"):
+                with self.subTest(message=message), self.assertRaisesRegex(guard.EvidenceError, "noncanonical-squash-message"):
+                    publisher.prepare_merge_request(Mock(), MANIFEST, 132, message)
+            preflight.assert_not_called()
+
+
 class ReconciliationTests(unittest.TestCase):
+    def test_regenerated_candidate_gets_a_fresh_digest_after_old_green_is_red(self):
+        replacement = "1" * 40
+        replacement_pr = dict(PR, sha=replacement)
+        replacement_record = dict(RECORD, pr=replacement_pr)
+        marker, verdict = publisher.wanted(ACTIVE, BASE, replacement, [replacement_record])
+        self.assertNotEqual(marker, MARKER)
+        self.assertEqual(verdict, "success")
+        calls = Mock()
+        with patch.object(publisher, "journal_state", return_value=(check(), {CANDIDATE})), patch.object(
+            publisher, "persist_journal", side_effect=lambda *args: calls.journal(args[3])
+        ), patch.object(publisher, "reconcile", side_effect=lambda *args, **kwargs: calls.check(args[1], args[3], args[4])):
+            publisher.publish_snapshot(Mock(), ACTIVE, (BASE, [replacement_pr], {replacement: [replacement_record]}), Mock(), Mock())
+        self.assertEqual([call[0] for call in calls.mock_calls], ["check", "journal", "check"])
+        self.assertEqual(calls.check.call_args_list[-1].args, (replacement, marker, "success"))
+        self.assertEqual(calls.check.call_args_list[0].args[::2], (CANDIDATE, "failure"))
+        calls.journal.assert_called_once_with({replacement})
+
     def test_missing_or_replaced_established_journal_blocks_all_writes(self):
         api = Mock()
         state = (BASE, [PR], {CANDIDATE: [RECORD]})
