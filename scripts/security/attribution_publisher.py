@@ -77,6 +77,20 @@ def dispatcher_evidence(api, release, source, source_sha, *, wait=False):
         and run.get("head_branch") == "main" and run.get("head_sha") == source_sha,
         "unverified-dispatcher-run",
     )
+    jobs, pages = api.pages(f"actions/runs/{source}/attempts/1/jobs", key="jobs")
+    ids = [guard.positive(job.get("id")) for job in jobs]
+    guard.require(
+        bool(pages) and all(page.get("total_count") == len(jobs) for page in pages)
+        and len(ids) == len(set(ids)), "incomplete-dispatcher-job-evidence",
+    )
+    selected = [job for job in jobs if job.get("name") == "Attribution / dispatch reviewed publisher"]
+    guard.require(len(selected) == 1, "missing-or-ambiguous-dispatcher-job")
+    job = selected[0]
+    guard.require(
+        job.get("run_id") == source and job.get("head_sha") == source_sha
+        and job.get("status") == "completed" and job.get("conclusion") == "success",
+        "failed-or-unconfirmed-dispatcher-job",
+    )
     main = api.get("branches/main")
     live = guard.sha(main["commit"]["sha"])
     guard.require(main.get("protected") is True, "unprotected-dispatcher-branch")
@@ -198,6 +212,8 @@ def audit_is_current(api, release, base):
 
 
 def candidate_decision(api, release, base, pr):
+    # Keep forks in the snapshot for alias detection and red reconciliation, but never admit their lane.
+    guard.require(pr["head_repo"] == guard.REPOSITORY_ID, "external-fork-lane-blocked")
     # GitHub can keep a historical PR base.sha. The live branch and test-merge parent establish freshness.
     guard.require(pr["parent"] == base, "stale-pr-base")
     commits = guard.compare_range(api, base, pr["head"])

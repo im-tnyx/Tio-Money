@@ -1,4 +1,10 @@
-## 2026-11-29 — RFC #92 attribution guard
+## 2026-11-30 — RFC #92 publisher admission remediation
+
+PR [#127](https://github.com/im-tnyx/Tio-Money/pull/127) merged at main `6e4f226117e08a72a2e3049ca622b49c0df6257f`. Its three subsequent P1 review threads remain unresolved. Codex is preparing two admission fixes on `fix/rfc92-publisher-admission-20261130`: reject the deferred external-fork lane and require an actual successful dispatcher job. [Bounded remediation PROCEED](https://github.com/im-tnyx/Tio-Money/pull/127#issuecomment-7276856384) · [Task checkpoint](tasks/governance/attribution-guard-20261123.md#2026-11-30--publisher-admission-remediation)
+
+Live read-back found App-source enforcement, squash-only and actor protection active alongside the separate no-bypass main merge hold. Release control selects enabled, unfrozen `attribution-publisher-v2`; these source fixes do not update its embedded code. PR #132 remains open/unmerged. Receipt-expiry enforcement remains `BLOCKED_PENDING_DECISION`; no residual risk acceptance, production acceptance, hold release or merge is authorized by this checkpoint. Reverify live state before any next step. Prior entries below are dated history.
+
+## 2026-11-29 — RFC #92 attribution guard (historical)
 
 Gate 3 credential-free review for [TM-GOV-ATTR-20261123-001](tasks/governance/attribution-guard-20261123.md), assigned to Codex on `feat/rfc92-attribution-guard` from `6077e0d8d210060c020319066f021aab23eb3ff1`. Gate 2A.3 residual verification and Gate 6 activation remain HOLD. [Bounded Gate 2B PROCEED](https://github.com/im-tnyx/Tio-Money/issues/92#issuecomment-7259954482)
 

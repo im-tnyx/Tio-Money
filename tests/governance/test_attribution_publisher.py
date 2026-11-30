@@ -134,14 +134,42 @@ class ReleaseTests(unittest.TestCase):
         registered = {"id": 22, "path": guard.GUARD_WORKFLOW}
         branch = {"protected": True, "commit": {"sha": BASE}}
         api = Mock()
+        job = {"id": 93, "name": "Attribution / dispatch reviewed publisher", "run_id": 91,
+               "head_sha": BASE, "status": "completed", "conclusion": "success"}
+        api.pages.return_value = ([job], [{"total_count": 1}])
         api.get.side_effect = [run, registered, branch, {"sha": MANIFEST["dispatcher_blob"]}]
         self.assertEqual(publisher.dispatcher_evidence(api, MANIFEST, 91, BASE), BASE)
+        api.pages.assert_called_once_with("actions/runs/91/attempts/1/jobs", key="jobs")
         api.get.side_effect = [dict(run, head_sha=HEAD), registered]
         with self.assertRaisesRegex(guard.EvidenceError, "unverified-dispatcher-run"):
             publisher.dispatcher_evidence(api, MANIFEST, 91, BASE)
         api.get.side_effect = [run, registered, branch, {"sha": HEAD}]
         with self.assertRaisesRegex(guard.EvidenceError, "unexpected-dispatcher-workflow-blob"):
             publisher.dispatcher_evidence(api, MANIFEST, 91, BASE)
+
+        cases = [
+            ([], 0, "missing-or-ambiguous-dispatcher-job"),
+            ([job, dict(job, id=94)], 2, "missing-or-ambiguous-dispatcher-job"),
+            ([job, job], 2, "incomplete-dispatcher-job-evidence"),
+            ([job], 2, "incomplete-dispatcher-job-evidence"),
+            ([dict(job, name="unrelated job")], 1, "missing-or-ambiguous-dispatcher-job"),
+        ]
+        for change in ({"conclusion": "skipped"}, {"conclusion": "failure"}, {"conclusion": "neutral"},
+                       {"conclusion": "cancelled"}, {"status": "in_progress"},
+                       {"run_id": 90}, {"head_sha": HEAD}):
+            cases.append(([dict(job, **change)], 1, "failed-or-unconfirmed-dispatcher-job"))
+        for jobs, total, reason in cases:
+            with self.subTest(jobs=jobs, total=total):
+                api.get.side_effect = [run, registered]
+                api.pages.return_value = (jobs, [{"total_count": total}])
+                with self.assertRaisesRegex(guard.EvidenceError, reason):
+                    publisher.dispatcher_evidence(api, MANIFEST, 91, BASE)
+
+        api.get.side_effect = [dict(run, run_attempt=2), registered]
+        api.pages.reset_mock()
+        with self.assertRaisesRegex(guard.EvidenceError, "unverified-dispatcher-run"):
+            publisher.dispatcher_evidence(api, MANIFEST, 91, BASE)
+        api.pages.assert_not_called()
 
     def test_dispatch_normalizes_the_pr_event_and_pins_the_release_for_main_runs(self):
         api = Mock()
@@ -244,6 +272,32 @@ class ReleaseTests(unittest.TestCase):
 
 
 class DecisionTests(unittest.TestCase):
+    def test_external_fork_blocks_before_commit_or_authority_evaluation(self):
+        api = Mock()
+        with patch.object(guard, "compare_range") as scan, patch.object(guard, "merge_receipt") as receipt:
+            with self.assertRaisesRegex(guard.EvidenceError, "external-fork-lane-blocked"):
+                publisher.candidate_decision(api, MANIFEST, BASE, dict(PR, head_repo=123))
+        scan.assert_not_called()
+        receipt.assert_not_called()
+        api.get.assert_not_called()
+
+    def test_fork_denial_does_not_hide_local_candidate_or_shared_sha_conflict(self):
+        api = Mock()
+        api.get.return_value = {"sha": HEAD}
+        fork = dict(PR, pr=13, head_repo=123, sha=TREE)
+        with patch.object(publisher, "active_prs", return_value=(BASE, [PR, fork])), patch.object(
+            guard, "compare_range", return_value=[HEAD]
+        ), patch.object(guard, "verify_attribution", return_value={"sha": HEAD}), patch.object(
+            guard, "guard_delta", return_value=None
+        ):
+            _, prs, result = publisher.decisions(api, MANIFEST)
+            self.assertEqual(prs, [PR, fork])
+            self.assertEqual(publisher.conclusion_for(result[CANDIDATE]), "success")
+            self.assertEqual(result[TREE][0]["reason"], "external-fork-lane-blocked")
+            fork["sha"] = CANDIDATE
+            _, _, result = publisher.decisions(api, MANIFEST)
+            self.assertEqual(publisher.conclusion_for(result[CANDIDATE]), "failure")
+
     def test_active_pr_snapshot_checks_github_test_ref_and_both_parents(self):
         api = Mock()
         api.pages.return_value = ([{"number": 12}], [])
