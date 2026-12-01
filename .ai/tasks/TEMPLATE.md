@@ -25,6 +25,8 @@
 | Started at / last checkpoint (UTC) | Actual ISO 8601 UTC timestamps or `UNKNOWN_NOT_VERIFIED` |
 | Authorized scope | Exact behavior, file paths, exclusions, decision source |
 | PR | Verified URL, or Not opened |
+| GitHub Project / canonical item | Project #4 URL, issue/item URL or ID, observed Status; explicit read-only / not applicable rationale if appropriate |
+| Project synchronization | Verified UTC timestamp and field readback, or `PROJECT_SYNC_PENDING` with last observed/expected values and next retry |
 | Next agent | Verified assignee or Unassigned |
 
 ## Mandatory discussion and architecture contract
@@ -64,6 +66,7 @@
 - **Checks not run / limitations:**
 - **Independent review disposition (`PERFORMED / SKIPPED / UNAVAILABLE / DEFERRED`), reason/source, reviewer and SHA if performed, outstanding blocking findings:**
 - **Owner merge authorization: evidence source, verified owner, repository, PR number, explicit merge permission, conditions and authorized SHA/scope (or `NOT_GRANTED`):**
+- **Project sync checkpoint:** Project/item URL or stable ID; linked issue/PR; last observed and intended Status, Priority, Stage, Gate, Decision, applicable blockers and Evidence; actual UTC read/write/readback, source SHA/checks; `SYNCED / PROJECT_SYNC_PENDING / READ_ONLY / NOT_APPLICABLE` with sanitized failure or scope reason, retry owner and next action. Never infer Done or close an issue from a board update.
 - **Remaining work, blockers and risk:**
 - **What next agent must not change:**
 - **Next agent should read first:**
@@ -77,6 +80,7 @@
 - Required versus optional CI; scanner/service limits distinguished from app findings:
 - Explicit owner **merge** authorization: verified source, repo, PR, permission and conditions; **agent merge allowed only after current-state/protection checks**:
 - Verified merge/terminal status/resulting SHA and residual risks:
+- Project reconciliation after verified terminal outcome (actual merge SHA if applicable); recorded readback or `PROJECT_SYNC_PENDING` and next responsible owner; no board-based authorization or automatic issue closure.
 - Archive only after terminal state verified and all incoming/outgoing Markdown links repaired.
 
 [Task guide](README.md) · [Root agent contract](../../AGENTS.md) · [Discussions](../discussions/README.md)

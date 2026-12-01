@@ -1,3 +1,7 @@
+## 2026-12-02 — Project tracking governance
+
+[TM-GOV-PROJECT-20261202-001](tasks/governance/project-tracking-governance-20261202.md) · [RFC #136](https://github.com/im-tnyx/Tio-Money/issues/136) · [technical PROCEED](https://github.com/im-tnyx/Tio-Money/issues/136#issuecomment-7322290988) · [Project item](https://github.com/users/im-tnyx/projects/4/views/2?filterQuery=Mandatory+GitHub+Project+tracking&pane=issue&itemId=325149849&issue=im-tnyx%7CTio-Money%7C136). ChatGPT (model UNKNOWN_NOT_VERIFIED), isolated `docs/project-tracking-governance-20261202` from `6e4f226117e08a72a2e3049ca622b49c0df6257f`; IN_PROGRESS pre-commit snapshot, documentation only. Project item verified In Progress; new PR/CI and exact published HEAD must be checked live. Merge authorization NOT_GRANTED; advanced automation deferred and #92 HOLD unchanged.
+
 ## 2026-11-29 — RFC #92 attribution guard
 
 Gate 3 credential-free review for [TM-GOV-ATTR-20261123-001](tasks/governance/attribution-guard-20261123.md), assigned to Codex on `feat/rfc92-attribution-guard` from `6077e0d8d210060c020319066f021aab23eb3ff1`. Gate 2A.3 residual verification and Gate 6 activation remain HOLD. [Bounded Gate 2B PROCEED](https://github.com/im-tnyx/Tio-Money/issues/92#issuecomment-7259954482)
