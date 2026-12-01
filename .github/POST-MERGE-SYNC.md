@@ -76,6 +76,15 @@ Only **after** the verified terminal outcome, update the owning task with GitHub
 
 Record the next verified agent, prior verified agent, affected branch, exact next safe action and any still-open follow-ups. Stop if owner approval or terminal state is ambiguous.
 
+### Reconcile the linked GitHub Project after the actual terminal outcome
+
+Follow [Project configuration and sync](PROJECTS.md) and the [task lifecycle mapping](../.ai/tasks/README.md#github-project-status-mapping). Project #4 is a planning projection, not proof of merge, issue closure, CI, review or owner authorization.
+
+- Re-fetch the one canonical issue/item and actual PR against the verified merge SHA, terminal task scope, acceptance evidence, actual required checks/reviews and applicable blockers. A merge alone may leave device QA, release gates or another scoped acceptance requirement unresolved. Keep the appropriate Review or Blocked status until the actual task completion gate is satisfied; preserve other scoped HOLDs and manual decisions.
+- Only when the task is verified `COMPLETED`, reconcile Status to Done, applicable Gate/Decision and Evidence (task ID, issue/PR URL, actual merge SHA, results and outstanding unrelated follow-ups). Do not auto-close the issue; issue closure is a distinct authorized disposition. Keep the native Issue/PR link and avoid duplicate cards.
+- Read before updating, avoid blind overwrites, then verify fields after writing. Append the UTC reconciliation and old/intended/observed values to the authorized task checkpoint or durable RFC/PR record. If the item, permission or readback is unavailable, record `PROJECT_SYNC_PENDING`, failure reason and accountable retry; never claim synchronized. No credential, settings, or main-branch changes to repair sync unless separately authorized.
+- Connector-only work cannot prove a local clean worktree or execute the local Git steps above. Use verified live GitHub evidence for the remote task/Project handoff, record local sync as unavailable and leave local checkout steps to its authorized owner. Any repository checkpoint/index update after merge uses a separately authorized tracked branch/PR, never a direct main commit.
+
 ## 6. Preserve parallel branches, especially Phase 0
 
 The Phase 0 `feat/phase-0-expo-foundation` branch and draft [PR #1](https://github.com/im-tnyx/Tio-Money/pull/1) are **independent**. Do not switch into its worktree, force-push, rebase, merge, delete or copy over its files. Governance PR #2 **already merged**; the Phase 0 task must separately verify the current base and any prior safe integration without assuming it authorizes PR #1 to merge. Any future integration is an independently reviewed, scoped operation. Do not treat doc merge as permission to merge the app PR or to alter active app code.

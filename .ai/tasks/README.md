@@ -41,6 +41,26 @@ Return to **DISCUSSION** if a new feature, meaningful scope expansion, financial
 
 **Decision vocabulary** (distinct from lifecycle): `PROCEED` (technical decision; not owner authorization), optional owner `APPROVED_FOR_IMPLEMENTATION`, `CHANGES_REQUESTED`, `DEFERRED`, `REJECTED`, `BLOCKED_PENDING_DECISION`. A rejected task remains non-implementable/cancelled as appropriate; never treat a negative decision as `APPROVED`.
 
+## GitHub Project Status mapping
+
+[Project #4](https://github.com/users/im-tnyx/projects/4) is the repository planning board. A single canonical issue/item represents a managed task (use the RFC issue if it is the task's canonical issue); link PRs through the actual GitHub relationship where applicable, not duplicate PR cards. Read-only audit tasks need not create or modify tracking items. Keep the durable task lifecycle and decisions authoritative, with native issue/PR references and verified evidence. See [Project field contract](../../.github/PROJECTS.md) and [workflow synchronization](../core/workflow-rules.md#github-project-synchronization).
+
+| Verified task lifecycle | Project Status | Condition / evidence |
+|---|---|---|
+| `PROPOSED`, `DISCUSSION` | Backlog | RFC/task exists; no implementation permission |
+| `DECISION_PENDING` | Backlog or Blocked | Blocked only if an unresolved decision actually prevents work |
+| `APPROVED`, `ASSIGNED` | Ready | Recorded bounded PROCEED, dependencies/entry gates, ownership and branch verified; otherwise Backlog or Blocked as evidence dictates |
+| `IN_PROGRESS`, `VALIDATING` | In Progress | Active bounded implementation or validation at actual SHA |
+| `IN_REVIEW` | Review | PR and reviewed/inspected SHA, recorded review disposition; acceptance/CI/merge gates may still be pending |
+| `CHANGES_REQUESTED` | Backlog or Blocked | Return to discussion; Blocked if an unresolved prerequisite prevents progress. Do not project In Progress until the canonical state and entry gates permit it. |
+| `BLOCKED` | Blocked | Record actual blocker, scoped gate and required recovery evidence |
+| `DEFERRED` | Backlog | Decision Deferred, reason/dependency retained; not active implementation |
+| `COMPLETED` | Done | Verified terminal outcome and applicable completion gates; for PR work separate owner authorization and actual merge SHA required |
+| `ARCHIVED` | Preserve verified terminal projection | Archive is retention of history, not new acceptance or automatic issue close |
+| `CANCELLED` / rejected decision | Backlog (not active), or existing Blocked if that is the actual unresolved disposition | Explicit cancelled/rejected disposition in checkpoint/Evidence; never Done as successful completion; no automatic close or removal |
+
+Status fields are projections and never change the lifecycle state or authorize implementation. `Decision: Approved` can represent a recorded technical PROCEED, **not** owner approval to merge. `Gate: PROCEED` is not PASS; record scoped HOLD/FAIL/PASS only with source evidence (no blanket project release assertion). `Stage` is the actual Project field; milestones and Stage are distinct. Maintain Priority, Stage, Gate, Decision, blockers and linked Issue/PR as applicable; leave unknown fields unset. No safe board-access path: `PROJECT_SYNC_PENDING` is a sync condition, not a new lifecycle state; report and reconcile using the [task template](TEMPLATE.md) without fabricating an update. Do not declare full Project synchronization while it is pending.
+
 ## Recovery from BLOCKED — explicit evidence gate
 
 The `check-transition` CLI rejects `BLOCKED → ASSIGNED / IN_PROGRESS / IN_REVIEW` without **all** applicable self-attested evidence: prior RFC, recorded `PROCEED`, verified branch, blocker disposition/evidence, risk/approval clearance and coherent last active task state. Entering `IN_REVIEW` also requires a recorded PR **and review disposition**, **not** a completed independent review. A direct `VALIDATING → IN_REVIEW` requires the same PR/disposition evidence. Record `--review-disposition PERFORMED` (with `--review-recorded`), or `SKIPPED / UNAVAILABLE / DEFERRED` plus `--review-evidence` containing a reason/source. These flags are operator assertions and cannot waive actual required GitHub reviews or checks.
