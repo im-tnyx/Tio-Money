@@ -52,7 +52,7 @@ Return to **DISCUSSION** if a new feature, meaningful scope expansion, financial
 | `APPROVED`, `ASSIGNED` | Ready | Recorded bounded PROCEED, dependencies/entry gates, ownership and branch verified; otherwise Backlog or Blocked as evidence dictates |
 | `IN_PROGRESS`, `VALIDATING` | In Progress | Active bounded implementation or validation at actual SHA |
 | `IN_REVIEW` | Review | PR and reviewed/inspected SHA, recorded review disposition; acceptance/CI/merge gates may still be pending |
-| `CHANGES_REQUESTED` | Backlog / In Progress / Blocked | Backlog when returning to discussion, In Progress for authorized remediation, Blocked if an unresolved prerequisite prevents it |
+| `CHANGES_REQUESTED` | Backlog or Blocked | Return to discussion; Blocked if an unresolved prerequisite prevents progress. Do not project In Progress until the canonical state and entry gates permit it. |
 | `BLOCKED` | Blocked | Record actual blocker, scoped gate and required recovery evidence |
 | `DEFERRED` | Backlog | Decision Deferred, reason/dependency retained; not active implementation |
 | `COMPLETED` | Done | Verified terminal outcome and applicable completion gates; for PR work separate owner authorization and actual merge SHA required |
