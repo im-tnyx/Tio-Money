@@ -44,7 +44,7 @@ test('patched EAS glob handles dotfiles, ignores and brace patterns', { skip: !i
     for (const name of ['a.ts', 'b.tsx', '.hidden.ts', 'ignore.ts']) writeFileSync(join(temp, 'src', name), '');
     const found = eas('glob').globSync('src/*.{ts,tsx}', {
       cwd: temp, dot: true, ignore: ['**/ignore.ts'],
-    }).sort();
+    }).map((path) => path.replaceAll('\\', '/')).sort();
     assert.deepEqual(found, ['src/.hidden.ts', 'src/a.ts', 'src/b.tsx']);
     const oclif = createRequire(eas.resolve('@oclif/core/package.json'));
     const { minimatch } = oclif('minimatch');
