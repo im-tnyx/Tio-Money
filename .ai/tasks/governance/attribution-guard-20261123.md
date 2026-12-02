@@ -1,5 +1,11 @@
 # TM-GOV-ATTR-20261123-001 — Strict commit identity and attribution
 
+## 2026-12-02 — Gate 6C.2 source-only remediation draft
+
+Technical PROCEED and Codex assignment: [RFC #92 Gate 6C.2](https://github.com/im-tnyx/Tio-Money/issues/92#issuecomment-7334024020). Branch `fix/rfc92-revocation-reconciliation-20261202` begins at verified stacked #135 HEAD `8916ae18e035b62a4ebff76d43ba11d6871aafbd`; #134 fixes remain in ancestry. Main was `6e4f226117e08a72a2e3049ca622b49c0df6257f`. Actual model: `gpt-6.2-sol`. This is source preparation under production HOLD, with no live journal migration, dispatch, release, settings, credential, merge, or activation action. Original expiry P1 stays OPEN; actor-path diagnosis remains separate and unresolved.
+
+Candidate paths: `scripts/security/attribution_guard.py`, `scripts/security/attribution_publisher.py`, `.github/workflows/commit-attribution-guard.yml`, `tests/governance/test_attribution_guard.py`, `tests/governance/test_attribution_publisher.py`, `docs/security/COMMIT-ATTRIBUTION-GUARD.md`, this task record, and `.ai/current.md`. Review exact published HEAD and findings before further authority. Source tests and lint evidence are recorded in the draft PR; independent review disposition is DEFERRED until requested and returned.
+
 ## 2026-11-30 — Publisher admission remediation
 
 - **Assignment and authority:** Codex, branch `fix/rfc92-publisher-admission-20261130`, verified base `6e4f226117e08a72a2e3049ca622b49c0df6257f`. [Bounded remediation discussion and PROCEED](https://github.com/im-tnyx/Tio-Money/pull/127#issuecomment-7276856384) records the agent-transcribed current owner request and scope. Current agent Codex; model `UNKNOWN_NOT_VERIFIED`. Previous verified implementation agent Codex per the existing task record.

@@ -1,5 +1,31 @@
 # Commit attribution guard
 
+## Gate 6C.2 source draft: revocation and recovery (production HOLD)
+
+An owner revokes one exact receipt with a PR issue comment whose entire body is
+`<!-- rfc92-revoke-authority:v1\n{"repo":1462654174,"pr":NUMBER,"receipt_id":ID,"receipt_sha256":"SHA256","epoch":"EPOCH"}\n-->`.
+The digest is SHA-256 over the UTF-8 body returned by GitHub for that receipt comment.
+The genuine owner account, receipt ID, digest, PR, and epoch must agree. Confirmation
+requires an App-owned revocation check on the fixed baseline SHA and a version-2 journal
+reference. Posting the comment alone is not confirmation. Once acknowledged, its
+tombstone remains authoritative after comment edit or deletion. A comment deleted
+before observation has no provable tombstone; retain the main HOLD until acknowledgment.
+
+Version-2 journal migration is explicit recovery code, never normal dispatch. It
+retains the release-bound check ID, candidate inventory, and acknowledged revocation
+IDs. Missing, replaced, truncated, wrong-App, or contradictory evidence blocks new
+success. Do not migrate the live journal under this source-only gate. Migration,
+successor locked release, and hold release require separate review and authorization.
+
+Receipt validity uses a fresh GitHub HTTPS Date response with a conservative two-second
+upper bound. An eligible invocation reconciles expired or revoked candidates to failure
+before writing new success. The owner comment event only wakes the protected-main
+dispatcher; its body is not executed or accepted as authority. A lost event, API outage,
+missing key, or unconfirmed red write can leave an old GitHub green visible. Stop merges
+and handle it as an incident. Event reconciliation and fresh CLI preflight do not close
+the original protected-path receipt-expiry P1 or make publication and merge atomic.
+The actor-path diagnosis remains a separate unresolved investigation.
+
 Gate 3 covers credential-free review. Repository settings, secret placement, bootstrap merges and activation each require separate authority. [RFC #92 Gate 2B decision](https://github.com/im-tnyx/Tio-Money/issues/92#issuecomment-7259954482) · [Task record](../../.ai/tasks/governance/attribution-guard-20261123.md)
 
 ## Execution boundaries

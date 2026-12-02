@@ -31,6 +31,22 @@ def check(marker=MARKER, result="success", source=publisher.APP_ID):
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_versioned_journal_requires_exact_tombstone_inventory(self):
+        item = {"comment_id": 27}
+        payload = {"version": 2, "candidates": [CANDIDATE], "revocations": [27]}
+        row = {"id": 24, "external_id": "rfc92-journal-v2:" + guard.digest(payload),
+               "status": "completed", "conclusion": "success",
+               "output": {"text": json.dumps(payload, sort_keys=True, separators=(",", ":"))}}
+        api = Mock()
+        with patch.object(publisher, "check_state", return_value=row), patch.object(
+            guard, "revocation_tombstones", return_value=[item]
+        ):
+            self.assertEqual(publisher.read_journal(api, publisher.CHECK)[1], {CANDIDATE})
+        with patch.object(publisher, "check_state", return_value=row), patch.object(
+            guard, "revocation_tombstones", return_value=[]
+        ), self.assertRaisesRegex(guard.EvidenceError, "revocation-journal-mismatch"):
+            publisher.read_journal(api, publisher.CHECK)
+
     def test_deterministic_release_separates_key_access(self):
         rendered = publisher.render(dict(MANIFEST))
         self.assertEqual(rendered, publisher.render(dict(MANIFEST)))
@@ -191,6 +207,27 @@ class ReleaseTests(unittest.TestCase):
         api.repo.assert_called_once_with("POST", "actions/workflows/commit-attribution-publisher.yml/dispatches", {
             "ref": MANIFEST["tag"], "inputs": {"source_run": "29", "source_sha": BASE},
         })
+
+    def test_owner_pr_comment_wakeup_uses_only_trusted_dispatch(self):
+        api = Mock()
+        api.get.return_value = {"protected": True, "commit": {"sha": BASE}}
+        payload = {"action": "deleted", "repository": {"id": guard.REPOSITORY_ID},
+                   "issue": {"number": 12, "pull_request": {}},
+                   "comment": {"id": 28, "user": {"id": guard.OWNER_ID}, "body": "untrusted shell text"}}
+        with tempfile.TemporaryDirectory() as root:
+            event = Path(root, "event.json")
+            event.write_text(json.dumps(payload), encoding="utf-8")
+            env = {"GITHUB_REPOSITORY_ID": str(guard.REPOSITORY_ID), "GITHUB_REF": "refs/heads/main",
+                   "GITHUB_RUN_ATTEMPT": "1", "GITHUB_EVENT_NAME": "issue_comment",
+                   "GITHUB_WORKFLOW_SHA": BASE, "GITHUB_EVENT_PATH": str(event)}
+            with patch.dict(os.environ, env, clear=True), patch.object(guard, "live_release", return_value=ACTIVE):
+                publisher.dispatch(api)
+                api.repo.assert_called_once_with("POST", "actions/workflows/commit-attribution-guard.yml/dispatches",
+                                                 {"ref": "main"})
+                payload["comment"]["user"]["id"] = 3
+                event.write_text(json.dumps(payload), encoding="utf-8")
+                with self.assertRaisesRegex(guard.EvidenceError, "ineligible-comment-wakeup"):
+                    publisher.dispatch(api)
 
     def test_installation_credential_scope_using_mock_signing(self):
         jwt, token = Mock(), Mock()
@@ -405,6 +442,7 @@ class DecisionTests(unittest.TestCase):
         marker, _ = publisher.wanted(active_release, BASE, CANDIDATE, [RECORD])
         api = Mock()
         api.get.return_value = {"mergeable": True, "head": {"sha": HEAD}, "base": {"ref": "main"}}
+        api.last_server_time = __import__("datetime").datetime(2026, 12, 2, tzinfo=__import__("datetime").timezone.utc)
         api.pages.return_value = ([], [])
         api.request.return_value = ({"id": guard.OWNER_ID, "login": "im-tnyx", "type": "User"}, "")
         with patch.object(guard, "live_release", return_value=active_release) as active, patch.object(

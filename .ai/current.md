@@ -1,3 +1,7 @@
+## 2026-12-02 — RFC #92 Gate 6C.2 source-only remediation
+
+Technical PROCEED and Codex assignment are recorded in [RFC #92](https://github.com/im-tnyx/Tio-Money/issues/92#issuecomment-7334024020). New branch `fix/rfc92-revocation-reconciliation-20261202` starts from stacked #135 at `8916ae18e035b62a4ebff76d43ba11d6871aafbd`, retaining #134. Receipt revocation, bounded server time, versioned journal recovery code, reconciliation and issue-comment wake-up are in credential-free draft review. Production HOLD, original expiry P1, and separate actor diagnosis remain unresolved. No live migration, dispatch, release, merge or activation is authorized.
+
 ## 2026-11-30 — RFC #92 publisher admission remediation
 
 PR [#127](https://github.com/im-tnyx/Tio-Money/pull/127) merged at main `6e4f226117e08a72a2e3049ca622b49c0df6257f`. Its three subsequent P1 review threads remain unresolved. Codex is preparing two admission fixes on `fix/rfc92-publisher-admission-20261130`: reject the deferred external-fork lane and require an actual successful dispatcher job. [Bounded remediation PROCEED](https://github.com/im-tnyx/Tio-Money/pull/127#issuecomment-7276856384) · [Task checkpoint](tasks/governance/attribution-guard-20261123.md#2026-11-30--publisher-admission-remediation)

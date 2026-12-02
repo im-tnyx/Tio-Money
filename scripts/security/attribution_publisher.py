@@ -19,7 +19,7 @@ CHECK = "Commit attribution guard"
 SHADOW_CHECK = "Commit attribution guard (shadow)"
 JOURNAL = "Attribution / publisher journal"
 JOURNAL_INIT = "rfc92-journal-init:"
-TRIGGERS = {"pull_request_target", "workflow_run", "workflow_dispatch"}
+TRIGGERS = {"pull_request_target", "issue_comment", "workflow_run", "workflow_dispatch"}
 ROOT = Path(__file__).resolve().parent
 
 
@@ -228,7 +228,7 @@ def candidate_decision(api, release, base, pr):
         receipt = guard.merge_receipt(api, pr["pr"], {
             "repo": guard.REPOSITORY_ID, "pr": pr["pr"], "base": base, "head": pr["head"],
             "tree": pr["tree"], "epoch": release["epoch"], "method": "squash", "guard_delta": delta,
-        }, datetime.now(timezone.utc))
+        }, guard.trusted_now(api))
         authority = guard.digest(receipt)
     return {"commits": identities, "guard_delta": delta, "guard_authority": authority}
 
@@ -335,11 +335,26 @@ def read_journal(api, name):
     if row is None:
         return None, set()
     try:
-        values = json.loads((row.get("output") or {})["text"])
+        raw = json.loads((row.get("output") or {})["text"])
+        if isinstance(raw, dict):
+            guard.require(set(raw) == {"version", "candidates", "revocations"}
+                          and raw["version"] == 2 and isinstance(raw["revocations"], list)
+                          and len(raw["revocations"]) <= 1000
+                          and raw["revocations"] == sorted(set(raw["revocations"]))
+                          and all(type(value) is int and value > 0 for value in raw["revocations"]),
+                          "invalid-publisher-journal")
+            values = raw["candidates"]
+            marker_expected = "rfc92-journal-v2:" + guard.digest(raw)
+            guard.require(raw["revocations"] == sorted(item["comment_id"]
+                                                       for item in guard.revocation_tombstones(api)),
+                          "revocation-journal-mismatch")
+        else:
+            values = raw
+            marker_expected = "rfc92-journal:" + guard.digest(values)
         guard.require(isinstance(values, list) and len(values) <= 1000, "invalid-publisher-journal")
         ids = {guard.sha(value) for value in values}
         marker = row.get("external_id")
-        valid = marker == "rfc92-journal:" + guard.digest(values) or (
+        valid = marker == marker_expected or (
             not ids and isinstance(marker, str) and marker.startswith(JOURNAL_INIT)
             and guard.DIGEST.fullmatch(marker.removeprefix(JOURNAL_INIT))
         )
@@ -348,6 +363,28 @@ def read_journal(api, name):
         return row, ids
     except (KeyError, TypeError, ValueError):
         raise guard.EvidenceError("invalid-publisher-journal") from None
+
+
+def migrate_journal_v2(api, name, expected_id, still_current):
+    """Explicit recovery operation; never called by normal publisher dispatch."""
+    row, candidates = journal_state(api, name, expected_id)
+    raw = json.loads((row.get("output") or {})["text"])
+    guard.require(isinstance(raw, list), "journal-already-migrated")
+    tombstones = guard.revocation_tombstones(api)
+    payload = {"version": 2, "candidates": sorted(candidates),
+               "revocations": sorted(item["comment_id"] for item in tombstones)}
+    guard.require(len(payload["revocations"]) == len(set(payload["revocations"])),
+                  "duplicate-revocation-journal")
+    still_current()
+    observed = put_check(api, guard.BASELINE, journal_name(name), row, {
+        "name": journal_name(name), "external_id": "rfc92-journal-v2:" + guard.digest(payload),
+        "status": "completed", "conclusion": "success",
+        "output": {"title": "Publisher reconciliation journal", "summary": "Versioned inventory.",
+                   "text": json.dumps(payload, sort_keys=True, separators=(",", ":"))},
+    })
+    guard.require(observed["id"] == expected_id and read_journal(api, name)[1] == candidates,
+                  "unconfirmed-journal-migration")
+    return observed
 
 
 def journal_state(api, name, expected_id):
@@ -363,17 +400,21 @@ def persist_journal(api, name, row, ids, still_current, *, initial_marker=None):
     guard.require(initial_marker is None or not ids, "nonempty-initial-journal")
     values = sorted(ids)
     guard.require(len(values) <= 1000, "publisher-journal-capacity-exceeded")
-    marker = initial_marker or "rfc92-journal:" + guard.digest(values)
+    old = json.loads((row.get("output") or {}).get("text", "[]")) if row else []
+    contents = ({"version": 2, "candidates": values, "revocations": old["revocations"]}
+                if isinstance(old, dict) else values)
+    marker = initial_marker or ("rfc92-journal-v2:" if isinstance(contents, dict)
+                                else "rfc92-journal:") + guard.digest(contents)
     still_current()
     if matches(row, marker, "success"):
         return row
     observed = put_check(api, guard.BASELINE, journal_name(name), row, {
         "name": journal_name(name), "external_id": marker, "status": "completed", "conclusion": "success",
         "output": {"title": "Publisher reconciliation journal", "summary": "Internal publication inventory.",
-                   "text": json.dumps(values, separators=(",", ":"))},
+                   "text": json.dumps(contents, sort_keys=True, separators=(",", ":"))},
     })
     guard.require(matches(observed, marker, "success") and (row is None or row["id"] == observed["id"])
-                  and (observed.get("output") or {}).get("text") == json.dumps(values, separators=(",", ":")),
+                  and (observed.get("output") or {}).get("text") == json.dumps(contents, sort_keys=True, separators=(",", ":")),
                   "unconfirmed-publisher-journal-write")
     return observed
 
@@ -428,6 +469,51 @@ def publish_snapshot(api, active, state, still_current, still_active):
         reconcile(api, oid, name, marker, "success", still_current, still_active=still_active)
 
 
+def persist_revocations(read_api, app, active, prs, still_active):
+    """Acknowledge each observed owner revocation with an App-owned tombstone."""
+    name = SHADOW_CHECK if active[2]["mode"] == "shadow" else CHECK
+    journal = check_state(app, guard.BASELINE, journal_name(name))
+    guard.require(journal is not None and journal["id"] == active[3], "established-publisher-journal-missing")
+    raw = json.loads((journal.get("output") or {})["text"])
+    guard.require(isinstance(raw, dict) and raw.get("version") == 2,
+                  "revocation-journal-migration-required")
+    existing = guard.revocation_tombstones(app)
+    by_comment = {item["comment_id"]: item for item in existing}
+    guard.require(len(by_comment) == len(existing), "duplicate-revocation-journal")
+    for pr in prs:
+        for item in guard.owner_revocations(read_api, pr["pr"]):
+            old = by_comment.get(item["comment_id"])
+            guard.require(old is None or old == item, "changed-revocation-evidence")
+            if old is not None:
+                continue
+            marker = "rfc92-revocation:" + guard.digest(item)
+            payload = {"name": guard.REVOCATION_CONTEXT, "head_sha": guard.BASELINE,
+                       "external_id": marker, "status": "completed", "conclusion": "success",
+                       "output": {"title": "Receipt revocation evidence", "summary": "Owner revocation acknowledged.",
+                                  "text": json.dumps(item, sort_keys=True, separators=(",", ":"))}}
+            try:
+                app.repo("POST", "check-runs", payload)
+            except guard.EvidenceError:
+                pass  # A timeout may follow a committed write; inspect canonical read-back.
+            after = guard.revocation_tombstones(app)
+            matches = [row for row in after if row == item]
+            guard.require(len(matches) == 1, "unconfirmed-revocation-write")
+            by_comment[item["comment_id"]] = item
+    new_ids = sorted(by_comment)
+    if raw["revocations"] != new_ids:
+        guard.require(set(raw["revocations"]).issubset(new_ids), "revocation-journal-rollback")
+        revised = {**raw, "revocations": new_ids}
+        still_active()
+        observed = put_check(app, guard.BASELINE, journal_name(name), journal, {
+            "name": journal_name(name), "external_id": "rfc92-journal-v2:" + guard.digest(revised),
+            "status": "completed", "conclusion": "success",
+            "output": {"title": "Publisher reconciliation journal", "summary": "Versioned inventory.",
+                       "text": json.dumps(revised, sort_keys=True, separators=(",", ":"))},
+        })
+        guard.require(observed["id"] == active[3] and read_journal(app, name)[1] == set(revised["candidates"]),
+                      "unconfirmed-revocation-journal-write")
+
+
 def b64(data):
     return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
 
@@ -476,7 +562,19 @@ def dispatch(api):
     main = api.get("branches/main")
     guard.require(main.get("protected") is True and main["commit"]["sha"] == commit, "untrusted-dispatch-source")
     active = guard.live_release(api)
-    if event in {"pull_request_target", "workflow_run"}:
+    if event in {"pull_request_target", "issue_comment", "workflow_run"}:
+        if event == "issue_comment":
+            with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as stream:
+                payload = json.load(stream)
+            issue = payload.get("issue") or {}
+            comment = payload.get("comment") or {}
+            guard.require(payload.get("action") in {"created", "edited", "deleted"}
+                          and (payload.get("repository") or {}).get("id") == guard.REPOSITORY_ID
+                          and isinstance(issue.get("pull_request"), dict)
+                          and type(issue.get("number")) is int and issue["number"] > 0
+                          and (comment.get("user") or {}).get("id") == guard.OWNER_ID
+                          and type(comment.get("id")) is int and comment["id"] > 0,
+                          "ineligible-comment-wakeup")
         if event == "workflow_run":
             with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as stream:
                 audit_run_id = guard.positive(json.load(stream)["workflow_run"].get("id"))
@@ -571,6 +669,8 @@ def run_release(release, operation):
             initialize_journal(app, active, still_active)
             return
 
+        persist_revocations(api, app, active, state[1], still_active)
+
         def still_current():
             still_active()
             guard.require(decisions(api, release) == state, "changed-candidates-before-write")
@@ -626,7 +726,7 @@ def preflight(api, release, number, message):
         "repo": guard.REPOSITORY_ID, "pr": number, "base": base, "head": pr["head"], "tree": pr["tree"],
         "actor": actor["id"], "method": "squash", "epoch": release["epoch"], "guard_delta": delta,
         "message_sha256": guard.message_digest(message),
-    }, datetime.now(timezone.utc))
+    }, guard.trusted_now(api))
     guard.require(decisions(api, release) == state, "pr-changed-after-preflight")
     guard.require(matches(check_state(api, pr["sha"], CHECK), marker, "success"), "check-changed-after-preflight")
     guard.require(journal_state(api, CHECK, active[3]) == (journal, tracked), "journal-changed-after-preflight")
