@@ -1,5 +1,12 @@
 ## 2026-12-02 — Stage 1 cross-spawn Critical remediation
 
+Gate 6C.3B.2C.2 [scoped diagnostic PROCEED](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7349613000)
+assigns Codex a separate stacked first-attempt npm signature Draft PR from
+PR #140 HEAD `919716045d05d6e386888dbe30ea4ec8bd15cb4a`. See
+[diagnostic task](tasks/security/npm-root-signature-diagnostic-20261202.md).
+Both verified toolchains and independent exact-HEAD review are pending;
+historical root cause remains unresolved. PR #140 and production HOLD remain.
+
 Gate 6C.3B.2C [scoped PROCEED](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7348673940)
 assigns Codex the four-path, `pull_request`-only Windows and npm signature
 verification change on Draft PR #140 from `9a7d0f0ea18edaadfcaf49b0576b5b46e6f42e48`.

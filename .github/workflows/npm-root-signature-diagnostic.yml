@@ -1,0 +1,67 @@
+name: Root npm first-attempt signature diagnostic
+
+# This runs untrusted PR code without repository secrets or production access.
+on:
+  pull_request:
+    branches: [security/npm-crossspawn-eas-20261202]
+
+permissions:
+  contents: read
+
+jobs:
+  first-attempt:
+    name: Root first attempt / npm ${{ matrix.npm }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        npm: ['10.9.2', '11.19.1']
+    steps:
+      - name: Checkout exact diagnostic PR head without credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Assert immutable head and root inputs
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          echo 'dbc531babfd1c8af2383d26033ce288b356e38d42c55a8f453055eb5632ce745  package.json' | sha256sum --check
+          echo 'aa192b52eb2acc254d3844591835f27c34bdf4672f8b792a5512d8da10545604  package-lock.json' | sha256sum --check
+      - name: Select common compatible Node release without package cache
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.16.0'
+          package-manager-cache: false
+      - name: Prepare verified npm 11 CLI outside repository
+        if: matrix.npm == '11.19.1'
+        shell: bash
+        env:
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-toolchain-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/npm11-package" "$RUNNER_TEMP/npm11-prefix"
+          npm pack npm@11.19.1 --ignore-scripts --pack-destination "$RUNNER_TEMP/npm11-package" --registry=https://registry.npmjs.org/
+          node - "$RUNNER_TEMP/npm11-package/npm-11.19.1.tgz" <<'NODE'
+          const fs = require('node:fs');
+          const crypto = require('node:crypto');
+          const actual = 'sha512-' + crypto.createHash('sha512').update(fs.readFileSync(process.argv[2])).digest('base64');
+          const expected = 'sha512-ztsxKxt/kkIaAs+2i0GU6I+DRmUdrNasxTZKJe9TCdSjKxlhah/4r/hl5ygMD6XAg1qZ9c2TNomR4qgOydp10g==';
+          if (actual !== expected) throw new Error('Reviewed official npm 11 tarball integrity mismatch');
+          NODE
+          npm install --prefix "$RUNNER_TEMP/npm11-prefix" "$RUNNER_TEMP/npm11-package/npm-11.19.1.tgz" --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
+          echo "$RUNNER_TEMP/npm11-prefix/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Test input preservation and strict redaction
+        run: node --test tests/security/npm-root-signature-diagnostic.test.mjs
+      - name: Run one first signature verification with normal TLS and TUF
+        shell: bash
+        env:
+          EXPECTED_NPM: ${{ matrix.npm }}
+        run: node scripts/security/npm-root-signature-diagnostic.mjs
