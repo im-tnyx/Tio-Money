@@ -384,6 +384,16 @@ class AuditTests(unittest.TestCase):
                                   + json.dumps(revoked) + "\n-->"}], [])
         self.assertEqual(guard.merge_receipt(api, 7, self.record, self.when)[0], 15)
 
+    def test_later_malformed_revocation_does_not_retroactively_fail_audit(self):
+        later = {**self.comment, "id": 31, "created_at": "2026-11-29T12:30:00Z",
+                 "updated_at": "2026-11-29T12:30:00Z",
+                 "body": "<!-- rfc92-revoke-authority:v1\ninvalid-json\n-->"}
+        api = Mock()
+        api.pages.return_value = ([self.comment, later], [])
+        self.assertEqual(guard.merge_receipt(api, 7, self.record, self.when)[0], 15)
+        with self.assertRaisesRegex(guard.EvidenceError, "malformed-owner-revocation"):
+            guard.merge_receipt(api, 7, self.record, datetime(2026, 11, 29, 12, 31, tzinfo=timezone.utc))
+
     def test_tombstone_integrity_rejects_wrong_app_and_digest(self):
         self.tombstones.stop()
         item = {"repo": guard.REPOSITORY_ID, "pr": 7, "receipt_id": 15,

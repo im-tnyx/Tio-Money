@@ -477,6 +477,9 @@ def merge_receipt(api, pr, expected, when):
             continue
         body = comment.get("body") or ""
         if body.startswith("<!-- rfc92-revoke-authority:v1"):
+            created_revocation = utc(comment.get("created_at"))
+            if created_revocation > when:
+                continue  # Historical audit must ignore authority changes after merge.
             if comment.get("updated_at") != comment.get("created_at"):
                 continue  # Only an unedited comment can introduce a revocation.
             match_revocation = REVOCATION.fullmatch(body)
@@ -494,7 +497,7 @@ def merge_receipt(api, pr, expected, when):
                     and DIGEST.fullmatch(revoked["receipt_sha256"])
                     and isinstance(revoked["epoch"], str) and EPOCH.fullmatch(revoked["epoch"]),
                     "malformed-owner-revocation")
-            revocations.append((positive(comment.get("id")), revoked, utc(comment.get("created_at"))))
+            revocations.append((positive(comment.get("id")), revoked, created_revocation))
             continue
         match = RECEIPT.fullmatch(comment.get("body") or "")
         if not match or comment.get("performed_via_github_app") is not None:
