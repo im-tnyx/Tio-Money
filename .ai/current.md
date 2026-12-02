@@ -1,3 +1,14 @@
+## 2026-12-02 — Stage 1 cross-spawn Critical remediation
+
+[TM-SEC-NPM-CROSSSPAWN-20261202-001](tasks/security/npm-crossspawn-20261202.md)
+is assigned to Codex on `security/npm-crossspawn-eas-20261202` from verified
+main `6e4f226117e08a72a2e3049ca622b49c0df6257f`, under the
+[scoped PROCEED](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7334956462).
+Stage 1 changes only root and isolated EAS CLI `cross-spawn` resolution,
+with security regression and task documentation. Other advisories, root
+Dependabot PRs #128/#129 and PR #138 remain separate. Draft review, Windows
+execution and npm signature verification are pending. Production HOLD.
+
 ## 2026-11-29 — RFC #92 attribution guard
 
 Gate 3 credential-free review for [TM-GOV-ATTR-20261123-001](tasks/governance/attribution-guard-20261123.md), assigned to Codex on `feat/rfc92-attribution-guard` from `6077e0d8d210060c020319066f021aab23eb3ff1`. Gate 2A.3 residual verification and Gate 6 activation remain HOLD. [Bounded Gate 2B PROCEED](https://github.com/im-tnyx/Tio-Money/issues/92#issuecomment-7259954482)

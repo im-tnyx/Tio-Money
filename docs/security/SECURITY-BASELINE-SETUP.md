@@ -1,5 +1,28 @@
 # Repository security baseline — setup and verification
 
+## Stage 1 npm Critical advisory (2026-12-02)
+
+[RFC #139](https://github.com/im-tnyx/Tio-Money/issues/139) and its
+[bounded PROCEED](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7334956462)
+scope a separate Draft PR to resolve CVE-2026-137199 /
+GHSA-ghv9-86vm-4v8m in both the root and isolated EAS CLI npm graphs.
+Official npm resolution selected `cross-spawn@7.1.2` (patched 7.x);
+EAS CLI remains 27.4.1 and Expo SDK is unchanged. The candidate must pass
+clean installs, npm signature and integrity checks, fresh audits, Windows
+batch-spawn regression and existing functional tests before any merge
+decision. A Linux-only batch regression skip is not Windows acceptance.
+
+The current isolated audit still reports 4 High, 1 Moderate and 2 Low
+package findings after the Critical fix; root still reports 4 Moderate
+and 1 Low. These counts do not satisfy the isolated CI threshold.
+Tar, diff and root minimatch major changes require a separate reviewed
+compatibility decision. Local `npm audit signatures` was blocked by
+HTTP 403 while downloading Sigstore TUF metadata, so signature verification
+remains pending. This Stage 1 candidate grants no security risk waiver,
+merge permission or production activation. See the
+[task record](../../.ai/tasks/security/npm-crossspawn-20261202.md)
+for exact branch, checks and outstanding review.
+
 **Status:** Configuration MERGED via [PR #58](https://github.com/im-tnyx/Tio-Money/pull/58) on 2026-11-22 IST. Source RFC and decision:
 [Security baseline issue #57](https://github.com/im-tnyx/Tio-Money/issues/57).
 **Observed on:** 2026-11-22. The facts below describe the then-current `main` SHA
