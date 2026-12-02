@@ -3,13 +3,13 @@
 | Field | Verified value |
 | --- | --- |
 | Repository | `im-tnyx/Tio-Money` |
-| Lifecycle | VALIDATING; Draft PR pending |
+| Lifecycle | IN_REVIEW; Draft PR #140, independent review DEFERRED |
 | RFC / decision | [Issue #139](https://github.com/im-tnyx/Tio-Money/issues/139) · [Stage 1 PROCEED](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7334956462) |
 | Decision source | Owner instruction in project chat, 2026-12-02; transcribed by Codex |
 | Agent / model | Codex / GPT-6 |
 | Branch / base | `security/npm-crossspawn-eas-20261202` / `6e4f226117e08a72a2e3049ca622b49c0df6257f` |
 | Commit author / committer | Local Git configuration matches an email verified on authenticated `im-tnyx`; identity recheck required before commit |
-| Reviewer | Independent exact-HEAD review pending |
+| Reviewer | DEFERRED: partial independent inventory finding, no exact-HEAD verdict |
 | Merge authorization | NOT_GRANTED; production HOLD |
 
 ## Scope and decision
