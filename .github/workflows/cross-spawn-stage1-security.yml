@@ -73,8 +73,14 @@ jobs:
       - name: Exercise archive, glob, WebSocket and diff compatibility
         shell: pwsh
         run: |
-          node --test tests/preview/stage2-dependency-security.test.mjs
-          if ($LASTEXITCODE -ne 0) { throw 'Dependency compatibility failed' }
+          $result = & node --test --test-reporter=tap tests/preview/stage2-dependency-security.test.mjs 2>&1
+          $exitCode = $LASTEXITCODE
+          $result | ForEach-Object { Write-Output $_ }
+          if ($exitCode -ne 0) {
+            $result | Where-Object { $_ -match '^not ok|^\s*(error|message|expected|actual):' } |
+              ForEach-Object { Write-Output ("::error::" + $_.ToString().Replace('%', '%25')) }
+            throw 'Dependency compatibility failed'
+          }
 
   npm-signatures:
     name: Linux signatures / ${{ matrix.graph }}
