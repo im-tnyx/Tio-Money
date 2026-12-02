@@ -26,11 +26,11 @@ test('security audit compares numeric versions and never treats prereleases as f
   assert.equal(compareNumericVersions('3.3.18-rc.1', '3.3.18'), null);
   assert.equal(researchFloorFor('minimatch', '3.1.5'), '3.1.4');
   assert.equal(researchFloorFor('minimatch', '10.2.6'), '10.2.3');
-  assert.equal(researchFloorFor('node-forge', '1.4.1'), '1.4.3');
+  assert.equal(researchFloorFor('node-forge', '1.4.1'), '1.4.4');
   assert.equal(researchFloorFor('ajv', '8.11.0'), '8.18.0');
   assert.equal(researchFloorFor('yaml', '2.6.0'), '2.8.3');
-  assert.equal(researchFloorFor('glob', '14.0.2'), '14.0.2');
-  assert.equal(researchFloorFor('minimatch', '11.0.9'), '11.0.1');
+  assert.equal(researchFloorFor('glob', '14.0.7'), '14.0.6');
+  assert.equal(researchFloorFor('minimatch', '11.0.9'), '11.0.8');
   assert.equal(researchFloorFor('uuid', '11.1.1'), '11.1.1');
   assert.equal(researchFloorFor('ts-deepmerge', '8.0.0'), '8.0.0');
   assert.equal(researchFloorFor('nanoid', '6.0.0'), null);

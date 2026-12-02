@@ -119,3 +119,15 @@ signature jobs, fresh audit inventory and independent exact-HEAD review are
 pending. This is not P1 closure.
 
 [Task protocol](../README.md) · [Agent contract](../../../AGENTS.md)
+
+## Execution-mode remediation — 2026-12-02
+
+[Technical PROCEED](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7353050093), transcribed from the owner's current execution-mode instruction. Existing #140 branch reused; no new RFC or branch. Codex implemented ordinary compatibility decisions; independent review SKIPPED (optional), not represented as a security acceptance.
+
+Updated root fingerprint's scoped minimatch override to 11.0.10, terser to 5.51.4 and node-forge to 1.4.4. Isolated EAS remains 27.4.1 with glob 14.0.7, its scoped minimatch 11.0.10, ws 8.23.1, diff 8.0.3, forge 1.4.4 and tar 7.5.24. Exact signed Babel pins and all existing audit thresholds remain. Updated candidate preparation and curated floors together; these floors are not a complete security verdict. Tooling runtime now explicitly matches the root Node range; no Node 20 promise. Official npm resolution and SHA-512 clean installs were used.
+
+Rejected tar 8.0.5 after a real compatibility failure: `tar.extract({cwd})` returns a Promise instead of a writable stream (`extract needs input or file`). EAS 27.4.1 `build/commandUtils/new/commands.js` pipes the downloaded template into that API. No broken tar-8 override is committed. Tar 7.5.24 fixes the additional nonfinite-PAX issue but retains other High advisories. A fresh final audit reports root **0 advisories**, isolated **2 High package records** (tar and inherited eas-cli), no other severity. This is not security acceptance or a waiver; required hosted static CI must remain red until tar is safely remediated.
+
+Local validation on Node 24.22.3/npm 11.19.1: both clean installs PASS; `npm run check` PASS (174 app tests, preview 151 pass / 3 skipped); 7 targeted archive/matcher/glob/WebSocket/diff tests PASS with no skips; isolated CLI version/build-help/update-help PASS; `EXPO_OFFLINE=1 EXPO_NO_TELEMETRY=1 npx expo install --check` reports compatible bundled SDK data, with its offline reliability warning; `CI=1 EXPO_OFFLINE=1 EXPO_NO_TELEMETRY=1 npx expo export --platform all --output-dir dist/security-remediation --max-workers 2` PASS for Android and iOS. Local governance suite and Markdown links PASS. Windows and hosted signature validation require current-HEAD CI; earlier #140 results are not recycled as current evidence. No physical-device QA or privileged EAS action performed.
+
+Historical root signature cause remains unresolved due to unavailable original response evidence. No external contact, signature/TLS bypass, suppression, risk acceptance, publisher change, merge, settings change, deletion or HOLD release. App development remains HOLD.

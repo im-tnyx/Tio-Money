@@ -45,5 +45,10 @@
     "prettier": "^3.6.2",
     "tsx": "^4.20.6",
     "typescript": "~6.0.3"
+  },
+  "overrides": {
+    "@expo/fingerprint@0.22.0": {
+      "minimatch": "11.0.10"
+    }
   }
 }

@@ -68,6 +68,12 @@ jobs:
             if ($summary -notmatch $required) { throw "Missing acceptance summary: $required" }
           }
 
+      - name: Exercise archive, glob, WebSocket and diff compatibility
+        shell: pwsh
+        run: |
+          node --test tests/preview/stage2-dependency-security.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency compatibility failed' }
+
   npm-signatures:
     name: Linux signatures / ${{ matrix.graph }}
     runs-on: ubuntu-24.04
@@ -110,6 +116,9 @@ jobs:
         run: |
           npm --version
           npm audit signatures --registry=https://registry.npmjs.org/
+      - name: Exercise isolated dependency compatibility
+        if: matrix.graph == 'eas'
+        run: node --test tests/preview/stage2-dependency-security.test.mjs
 
   npm-advisories:
     name: Audit inventory / ${{ matrix.graph }}

@@ -1,3 +1,7 @@
+## 2026-12-02 — execution-mode dependency remediation
+
+Existing [#140](https://github.com/im-tnyx/Tio-Money/pull/140) / [task](tasks/security/npm-crossspawn-20261202.md) continues under [technical PROCEED](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7353050093). Root audit clear; isolated tar remains High after rejecting incompatible tar 8. Thresholds unchanged; production and app-development HOLD. Current hosted evidence must be reverified.
+
 ## 2026-12-02 — Stage 1 cross-spawn Critical remediation
 
 Gate 6C.3B.2C [scoped PROCEED](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7348673940)

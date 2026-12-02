@@ -1,6 +1,4 @@
-// Issue #69: guard the observed Expo fingerprint options boundary.
-// This regression test is not a fix for GHSA-g3hv-75wg-m249 and must not
-// be used to dismiss the still-open Dependabot alert.
+// Issue #69/#139: verify the patched matcher through Expo's actual entry point.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -12,14 +10,10 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const readJson = (path) => JSON.parse(readFileSync(join(ROOT, path), 'utf8'));
 const requireFromProject = createRequire(join(ROOT, 'package.json'));
 
-// The published v10.2.6 implementation defaults optimizationLevel to 1 and
-// enters firstPhasePreProcess only at >= 2. These version gates deliberately
-// FAIL CLOSED when a dependency changes, until its new semantics are reviewed.
-// This is not an upstream vulnerability patch or an automated alert dismissal.
-// The 0.22.0 review found that Path.js and Options.js match 0.21.10
-// byte for byte and the nested minimatch version is unchanged.
+// The Node runtime and CommonJS API remain compatible with fingerprint 0.22.0.
+// Pin the reviewed major override and exercise its matching contract below.
 const REVIEWED_FINGERPRINT_VERSION = '0.22.0';
-const REVIEWED_MINIMATCH_VERSION = '10.2.6';
+const REVIEWED_MINIMATCH_VERSION = '11.0.10';
 
 test('the installed Expo fingerprint default matcher does not opt into vulnerable globparts preprocessing', () => {
   const lock = readJson('package-lock.json');
@@ -33,7 +27,9 @@ test('the installed Expo fingerprint default matcher does not opt into vulnerabl
   const installed = requireFromProject('@expo/fingerprint/package.json');
   assert.equal(installed.version, lockedFingerprint.version, 'npm ci must install the locked fingerprint version');
 
-  const lockedMinimatch = lock.packages['node_modules/@expo/fingerprint/node_modules/minimatch'];
+  const requireFromFingerprintPath = createRequire(requireFromProject.resolve('@expo/fingerprint/package.json'));
+  const matcherPath = requireFromFingerprintPath.resolve('minimatch/package.json');
+  const lockedMinimatch = lock.packages[matcherPath.slice(ROOT.length + 1).replaceAll('\\', '/').replace(/\/package\.json$/, '')];
   assert.equal(
     lockedMinimatch?.version,
     REVIEWED_MINIMATCH_VERSION,
@@ -66,10 +62,30 @@ test('the installed Expo fingerprint default matcher does not opt into vulnerabl
     undefined,
     'Fingerprint now supplies optimizationLevel explicitly: security re-review required',
   );
-  // Absence is safe ONLY because the installed, reviewed minimatch@10.2.6
-  // source sets optimizationLevel=1. Version gates above must fail on changes.
+  // Keep default matching behavior while using the upstream vulnerability fixes.
   assert.equal(matcher.match('src/main.tsx'), true);
   assert.equal(matcher.match('.hidden/main.tsx'), true);
+});
+
+test('Expo fingerprint patched matcher preserves path selection and literal escaping', () => {
+  const fromFingerprint = createRequire(requireFromProject.resolve('@expo/fingerprint/package.json'));
+  const { buildPathMatchObjects } = requireFromProject('@expo/fingerprint/build/utils/Path.js');
+  for (const [pattern, path, expected] of [
+    ['**/*.{ts,tsx}', 'src/a.ts', true],
+    ['**/*.{ts,tsx}', 'src/.hidden.tsx', true],
+    ['**/*.{ts,tsx}', 'src/a.js', false],
+    ['node_modules/**', 'node_modules/example/package.json', true],
+    ['**/build/**', 'src/build/generated.js', true],
+    ['**/*.json', 'src/data.json.bak', false],
+  ]) {
+    assert.equal(buildPathMatchObjects([pattern])[0].match(path), expected, `${pattern}: ${path}`);
+  }
+  const { escape, minimatch } = fromFingerprint('minimatch');
+  for (const literal of ['file[1].json', 'a*b.ts', 'a?b.ts', '{one,two}.json']) {
+    const pattern = escape(literal, { magicalBraces: true });
+    assert.equal(minimatch(literal, pattern), true);
+    assert.equal(minimatch('unrelated.json', pattern), false);
+  }
 });
 
 test('custom fingerprint config changes require input-boundary review (presence alone is not unsafe)', () => {
