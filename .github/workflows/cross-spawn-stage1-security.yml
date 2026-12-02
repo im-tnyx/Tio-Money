@@ -3,6 +3,8 @@ name: Cross-spawn Stage 1 security verification
 # PR code is untrusted. This workflow never receives repository secrets or
 # production credentials, and its jobs have only read access to contents.
 on:
+  push:
+    branches: ['security/**']
   pull_request:
     branches: [main]
 
@@ -10,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: cross-spawn-stage1-${{ github.event.pull_request.number }}
+  group: cross-spawn-stage1-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -24,13 +26,13 @@ jobs:
       - name: Checkout exact PR head without stored credentials
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
           submodules: false
       - name: Verify exact head and real Windows runner
         shell: pwsh
         env:
-          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           if ($env:RUNNER_OS -ne 'Windows') { throw 'A real Windows runner is required' }
           if ((git rev-parse HEAD).Trim() -ne $env:EXPECTED_HEAD) {
@@ -92,13 +94,13 @@ jobs:
       - name: Checkout exact PR head without stored credentials
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
           submodules: false
       - name: Verify exact head
         shell: bash
         env:
-          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
       - name: Use pinned Node release
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -138,13 +140,13 @@ jobs:
       - name: Checkout exact PR head without stored credentials
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
           submodules: false
       - name: Verify exact head
         shell: bash
         env:
-          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
       - name: Use pinned Node release
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
