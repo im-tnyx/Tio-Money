@@ -75,7 +75,22 @@ noninterference returns to RFC #139 before implementation.
 tests (149 preview tests: 145 pass, 4 existing skips). Official
 `npm@11.19.1` tarball SHA-512 matched the reviewed value, and its temporary
 installed CLI reported 11.19.1. The official package engine range admits
-Node 22.16.0; hosted first-attempt execution is still pending. This local
-checkpoint is not signature acceptance or a historical root-cause finding.
+Node 22.16.0; hosted first-attempt execution was pending at this checkpoint.
+This local checkpoint is not signature acceptance or a historical root-cause
+finding.
+
+**First hosted checkpoint, HEAD `e010bf6dfc0980d944c8fd4ab15eed4b889c8f25`:**
+[run 46911325271](https://github.com/im-tnyx/Tio-Money/actions/runs/46911325271)
+is preserved. Both Node 22.16.0 jobs completed clean installs and their one
+first audit each exited 0 under npm 10.9.2 and 11.19.1. Their parsed package
+metadata and attestation hashes matched, and both observed the same keyed
+attestation ID. Diagnostic jobs nevertheless failed closed with
+`FIRST_ATTEMPT_PASS_EVIDENCE_INCOMPLETE`: the TUF cache scanner missed the
+exact URL-encoded target basename `registry.npmjs.org%2Fkeys.json`. This is
+a capture defect, not a verifier failure. [RFC evidence](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7349922495).
+The bounded follow-up recognizes only that official target and adds a fixture
+and strict sanitizer assertions. The first red run remains visible. Existing
+static CI still fails on the separate 4-High EAS threshold. Independent
+exact-HEAD re-review is required after the follow-up commit.
 
 [Task protocol](../README.md) · [Agent contract](../../../AGENTS.md)

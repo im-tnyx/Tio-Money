@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { canonical, classify, instrument, observe, sanitize } from '../../scripts/security/npm-root-signature-diagnostic.mjs';
+import { canonical, classify, instrument, observe, sanitize, tufEvidence } from '../../scripts/security/npm-root-signature-diagnostic.mjs';
 
 const key = 'SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U';
 const url = 'https://registry.npmjs.org/-/npm/v1/keys';
@@ -61,5 +64,24 @@ test('sanitizer rejects raw response and arbitrary fields', () => {
   assert.deepEqual(sanitize([item]), [item]);
   assert.throws(() => sanitize([{ ...item, rawBody: 'secret' }]), /REPORT_EXTRA_FIELD/);
   assert.throws(() => sanitize([{ ...item, keyIds: ['attacker-controlled'] }]), /REPORT_KEY_IDS/);
+  const metadata = observe('package-metadata', { version: '0.3.8', dist: {} });
+  assert.throws(() => sanitize([{ ...metadata, hasAttestations: 'false' }]), /boolean/);
+  const attestations = observe('attestations', { attestations: [] });
+  assert.throws(() => sanitize([{ ...attestations, predicateTypes: 'malformed' }]), /REPORT_PREDICATE_TYPES/);
   assert.throws(() => observe('attestations', { attestations: new Array(9).fill({}) }), /OBSERVATION_SHAPE/);
+});
+
+test('only the exact encoded npm TUF key target is reported', () => {
+  const home = mkdtempSync(join(tmpdir(), 'tm-root-sig-fixture-'));
+  try {
+    const targets = join(home, 'cache', '_tuf', 'tuf-repo-cdn.sigstore.dev', 'targets');
+    mkdirSync(targets, { recursive: true });
+    const target = JSON.stringify({ keys: [{ keyId: key }] });
+    writeFileSync(join(targets, 'registry.npmjs.org%2Fkeys.json'), target);
+    writeFileSync(join(targets, 'other-registry%2Fkeys.json'), target);
+    const result = tufEvidence(home);
+    assert.deepEqual(result.files.map(file => file.name), ['registry-keys.json']);
+    assert.deepEqual(result.files[0].keyIds, [key]);
+    assert.match(result.files[0].sha256, /^[0-9a-f]{64}$/);
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });

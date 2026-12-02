@@ -104,7 +104,7 @@ function preload() {
 }
 if (process.env.TM_ROOT_DIAG_REPORT) preload();
 
-function tufEvidence(home) {
+export function tufEvidence(home) {
   const result = [];
   // npm's flatOptions.tufCache is derived from its isolated npm cache.
   const base = join(home, 'cache', '_tuf');
@@ -115,16 +115,18 @@ function tufEvidence(home) {
       if (entry.isSymbolicLink()) continue;
       const path = join(dir, entry.name);
       if (entry.isDirectory()) { walk(path, depth + 1); continue; }
-      if (!entry.isFile() || !/^(root|timestamp|snapshot|targets|keys)\.json$/.test(entry.name)) continue;
+      const registryKeys = entry.name === 'registry.npmjs.org%2Fkeys.json' &&
+        dirname(path).endsWith('/targets');
+      if (!entry.isFile() || (!registryKeys && !/^(root|timestamp|snapshot|targets)\.json$/.test(entry.name))) continue;
       if (statSync(path).size > MAX_JSON_BYTES) continue;
       try {
         const bytes = readFileSync(path);
         const data = JSON.parse(bytes.toString('utf8'));
-        const item = { name: entry.name, sha256: sha(bytes) };
+        const item = { name: registryKeys ? 'registry-keys.json' : entry.name, sha256: sha(bytes) };
         if (Number.isSafeInteger(data.signed?.version)) item.version = data.signed.version;
         if (typeof data.signed?.expires === 'string' &&
           /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(data.signed.expires)) item.expires = data.signed.expires;
-        if (entry.name === 'keys.json') item.keyIds = safeIds((data.keys ?? []).map(k => k?.keyId ?? k?.keyid));
+        if (registryKeys && Array.isArray(data.keys)) item.keyIds = safeIds(data.keys.map(k => k?.keyId));
         result.push(item);
       } catch { /* Report metadata only when well formed. */ }
     }
@@ -186,7 +188,7 @@ export function main() {
     report.tuf = tufEvidence(temp);
     const observedKinds = new Set(report.observations.map(item => item.kind));
     const hasKeyEvidence = observedKinds.has('registry-keys') ||
-      report.tuf.files.some(file => file.name === 'keys.json' && file.keyIds?.length);
+      report.tuf.files.some(file => file.name === 'registry-keys.json' && file.keyIds?.length);
     const evidenceComplete = observedKinds.has('package-metadata') &&
       observedKinds.has('attestations') && hasKeyEvidence;
     report.result = audit.status === 0 && report.observerStage === 'OBSERVING_PARSED_JSON' &&
@@ -215,8 +217,11 @@ export function sanitize(items) {
     for (const list of [item.keyIds, item.signatureKeyIds]) if (list) assert.deepEqual(list, safeIds(list), 'REPORT_KEY_IDS');
     if (item.packageId) assert.equal(item.packageId, 'napi-postinstall@0.3.8');
     if (item.count !== undefined) assert.ok(Number.isSafeInteger(item.count) && item.count <= 8);
-    if (item.predicateTypes) assert.ok(item.predicateTypes.every(x =>
-      x === 'https://slsa.dev/provenance/v1' || x === 'https://github.com/npm/attestation/tree/main/specs/publish/v0.1'));
+    if (item.hasAttestations !== undefined) assert.equal(typeof item.hasAttestations, 'boolean');
+    if (item.predicateTypes !== undefined) assert.ok(Array.isArray(item.predicateTypes) &&
+      item.predicateTypes.length <= 2 && item.predicateTypes.every(x =>
+        x === 'https://slsa.dev/provenance/v1' || x === 'https://github.com/npm/attestation/tree/main/specs/publish/v0.1'),
+    'REPORT_PREDICATE_TYPES');
     return item;
   });
 }
