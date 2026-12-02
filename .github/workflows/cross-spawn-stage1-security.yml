@@ -117,7 +117,25 @@ jobs:
           NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-stage1-signatures-${{ matrix.graph }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           npm --version
-          npm audit signatures --registry=https://registry.npmjs.org/
+          set +e
+          npm audit signatures --json --registry=https://registry.npmjs.org/ > "$RUNNER_TEMP/signature-report.json"
+          audit_status=$?
+          set -e
+          node - "$RUNNER_TEMP/signature-report.json" "$audit_status" <<'NODE'
+          const fs = require('node:fs');
+          const [file, status] = process.argv.slice(2);
+          if (status !== '0') {
+            let report;
+            try { report = JSON.parse(fs.readFileSync(file, 'utf8')); }
+            catch { report = { error: { code: 'UNSTRUCTURED_OUTPUT' } }; }
+            const code = String(report.error?.code ?? 'UNKNOWN').replace(/[^A-Z0-9_]/g, '').slice(0, 80);
+            console.log('::error::npm signature verification failed: ' + code);
+          } else {
+            console.log(fs.readFileSync(file, 'utf8'));
+            console.log('npm signature verification passed with its default trust checks');
+          }
+          NODE
+          exit "$audit_status"
       - name: Exercise isolated dependency compatibility
         if: matrix.graph == 'eas'
         run: node --test tests/preview/stage2-dependency-security.test.mjs

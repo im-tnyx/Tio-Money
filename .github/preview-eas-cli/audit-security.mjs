@@ -19,7 +19,7 @@ export const RESEARCHED_FLOORS = Object.freeze({
   tar: Object.freeze({ 7: '7.5.24', 8: '8.0.2' }),
   glob: Object.freeze({ 6: '6.0.0', 14: '14.0.6' }),
   ws: Object.freeze({ 8: '8.23.0' }),
-  diff: Object.freeze({ 8: '8.0.3' }),
+  diff: Object.freeze({ 4: '4.0.4', 8: '8.0.3' }),
   uuid: Object.freeze({ 11: '11.1.1' }),
   'ts-deepmerge': Object.freeze({ 8: '8.0.0' }),
 });
