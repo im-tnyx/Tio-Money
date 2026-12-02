@@ -72,14 +72,27 @@ class ReleaseTests(unittest.TestCase):
         read_api.pages.return_value = ([malformed], [])
         events = []
         failure = {"pr": PR, "result": "failure", "reason": "malformed-owner-revocation"}
-        with patch.object(publisher, "check_state", return_value=journal), patch.object(
+        replacement = "9" * 40
+        valid_pr = {**PR, "pr": 13, "sha": replacement}
+        success = {**RECORD, "pr": valid_pr}
+        state = (BASE, [PR, valid_pr], {CANDIDATE: [failure], replacement: [success]})
+        env = {"SOURCE_RUN": "29", "SOURCE_SHA": BASE,
+               "VALIDATION_DIGEST": guard.digest([ACTIVE, state])}
+        with patch.dict(os.environ, env, clear=True), patch.object(
+            guard, "GitHub", return_value=read_api
+        ), patch.object(publisher, "require_publisher", return_value=ACTIVE), patch.object(
+            publisher, "dispatcher_evidence"
+        ), patch.object(guard, "live_release", return_value=ACTIVE), patch.object(
+            publisher, "decisions", return_value=state
+        ), patch.object(publisher, "app_token", return_value=app), patch.object(
+            publisher, "check_state", return_value=journal
+        ), patch.object(
             guard, "revocation_tombstones", return_value=[]
         ), patch.object(publisher, "journal_state", return_value=(journal, {CANDIDATE})), patch.object(
-            publisher, "reconcile", side_effect=lambda *a, **k: events.append("red")
+            publisher, "reconcile", side_effect=lambda *a, **k: events.append(a[4])
         ), patch.object(publisher, "persist_journal", side_effect=lambda *a, **k: events.append("journal")):
-            publisher.persist_revocations(read_api, app, ACTIVE, [PR], Mock())
-            publisher.publish_snapshot(app, ACTIVE, (BASE, [PR], {CANDIDATE: [failure]}), Mock(), Mock())
-        self.assertEqual(events, ["red", "journal"])
+            publisher.run_release(MANIFEST, "publish")
+        self.assertEqual(events, ["failure", "journal", "success"])
 
     def test_deterministic_release_separates_key_access(self):
         rendered = publisher.render(dict(MANIFEST))

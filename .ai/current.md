@@ -1,3 +1,7 @@
+## 2026-12-02 — execution-mode governance verification
+
+Existing [#138](https://github.com/im-tnyx/Tio-Money/pull/138): 97 governance tests pass, with publisher-entry regression for malformed revocations. [Acceptance/merge/cleanup evidence](../docs/security/GOVERNANCE-ACCEPTANCE.md) distinguishes verified source and live rules from pending acceptance. Existing #140 dependency remediation continues; historical actor rule-suite access is HTTP 403. Original expiry P1, tar High and production/application-development HOLD remain.
+
 ## 2026-12-02 — RFC #92 Gate 6C.2 source-only remediation
 
 Technical PROCEED and Codex assignment are recorded in [RFC #92](https://github.com/im-tnyx/Tio-Money/issues/92#issuecomment-7334024020). New branch `fix/rfc92-revocation-reconciliation-20261202` starts from stacked #135 at `8916ae18e035b62a4ebff76d43ba11d6871aafbd`, retaining #134. Receipt revocation, bounded server time, versioned journal recovery code, reconciliation and issue-comment wake-up are in credential-free draft review. Production HOLD, original expiry P1, and separate actor diagnosis remain unresolved. No live migration, dispatch, release, merge or activation is authorized.
