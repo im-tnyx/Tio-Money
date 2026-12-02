@@ -3,8 +3,8 @@
 | Field | Verified value |
 | --- | --- |
 | Repository | `im-tnyx/Tio-Money` |
-| Lifecycle | IN_REVIEW; Draft PR #140, independent review DEFERRED |
-| RFC / decision | [Issue #139](https://github.com/im-tnyx/Tio-Money/issues/139) · [Stage 1 PROCEED](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7334956462) |
+| Lifecycle | IN_REVIEW; Draft PR #140, Gate 6C.3B.2C verification implementation underway |
+| RFC / decision | [Issue #139](https://github.com/im-tnyx/Tio-Money/issues/139) · [Stage 1 PROCEED](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7334956462) · [Gate 6C.3B.2C PROCEED](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7348673940) |
 | Decision source | Owner instruction in project chat, 2026-12-02; transcribed by Codex |
 | Agent / model | Codex / GPT-6 |
 | Branch / base | `security/npm-crossspawn-eas-20261202` / `6e4f226117e08a72a2e3049ca622b49c0df6257f` |
@@ -64,5 +64,58 @@ Rollback: keep the Draft PR unmerged, then use a normal reviewed
 revert commit on the branch if this candidate fails. Main's prior
 lockfiles remain intact. App 5032971, publisher v2 and production HOLD
 remain in force.
+
+## Gate 6C.3B.2C — bounded security verification
+
+Owner instruction in project chat on 2026-12-02, transcribed in RFC #139 by
+Codex before editing. Codex owns the existing PR #140 branch at starting HEAD
+`9a7d0f0ea18edaadfcaf49b0576b5b46e6f42e48`. This gate owns only
+`tests/preview/cross-spawn-stage1.test.mjs`,
+`.github/workflows/cross-spawn-stage1-security.yml`, this task record and
+`.ai/current.md`. This later PROCEED supersedes the earlier exclusion of new
+workflows for these exact four paths. Existing workflows and dependencies stay
+outside scope.
+
+The new workflow uses `pull_request` only, with pinned actions, read-only
+contents permission, exact-HEAD checkout and no persisted credentials. Root
+and isolated EAS `npm ci --ignore-scripts` use separate fresh caches. Real
+Windows executes all six cases against each graph's own installed package,
+checks resolved paths and versions, and rejects any skip. Independent Linux
+jobs verify npm registry signatures for each graph with normal TLS/TUF trust.
+The audit job reports all findings separately while retaining existing
+thresholds. No secrets, OIDC, production access or dependency changes are
+authorized.
+
+The threat boundary is untrusted PR code running on unprivileged ephemeral
+runners. A compromised package or changed PR code could affect that runner;
+read-only token permissions, no stored checkout credential, ignored lifecycle
+scripts and no secret/production exposure limit the consequence. Signature
+verification still depends on registry and Sigstore availability; failure
+must stay visible. Existing advisory failure must not be mistaken for a
+Windows or signature failure.
+
+Acceptance requires actual Windows execution with six passes and zero skips,
+successful independent root and isolated npm signatures, exact-HEAD path and
+version assertions, a complete timestamped advisory inventory and independent
+security review of the published exact HEAD. P1 remains open if any required
+execution is skipped, unavailable or failed. Rollback is a normal reviewed
+revert commit to this branch; PR #140 remains Draft and unmerged. Stage 2,
+static CI threshold changes, publisher activation and production access stay
+out of scope. Production HOLD continues.
+
+**2026-12-02 Gate 6C.3B.2C local checkpoint (starting HEAD
+`9a7d0f0ea18edaadfcaf49b0576b5b46e6f42e48`):** `npm run check`
+passed (typecheck, lint, formatting, 149 preview tests: 145 pass, 4 existing
+skips); the standalone cross-spawn TAP run recorded 6 tests, 3 pass, 3 skips
+on Linux, so Windows acceptance remains pending. `actionlint` v1.7.11,
+`node --check`, `git diff --check`, `scripts/ai_context.py check-links` and
+`check-commits --base 6e4f226117e08a72a2e3049ca622b49c0df6257f --head HEAD`
+passed (three existing PR commits, no forbidden trailers). Local isolated
+`npm ci` was interrupted after registry tarball corruption retries and a
+restricted default npm cache error; CI must supply the clean-install evidence.
+Authenticated account `im-tnyx` (ID 271889561) owns the verified configured
+Git email and a verified GitHub noreply address. Actual Windows and both
+signature jobs, fresh audit inventory and independent exact-HEAD review are
+pending. This is not P1 closure.
 
 [Task protocol](../README.md) · [Agent contract](../../../AGENTS.md)

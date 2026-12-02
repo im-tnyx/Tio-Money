@@ -1,5 +1,11 @@
 ## 2026-12-02 — Stage 1 cross-spawn Critical remediation
 
+Gate 6C.3B.2C [scoped PROCEED](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7348673940)
+assigns Codex the four-path, `pull_request`-only Windows and npm signature
+verification change on Draft PR #140 from `9a7d0f0ea18edaadfcaf49b0576b5b46e6f42e48`.
+Actual Windows, both signatures and independent exact-HEAD review remain
+acceptance gates. Advisory thresholds and production HOLD remain in force.
+
 [TM-SEC-NPM-CROSSSPAWN-20261202-001](tasks/security/npm-crossspawn-20261202.md)
 is assigned to Codex on `security/npm-crossspawn-eas-20261202` from verified
 main `6e4f226117e08a72a2e3049ca622b49c0df6257f`, under the

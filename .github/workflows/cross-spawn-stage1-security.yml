@@ -1,0 +1,181 @@
+name: Cross-spawn Stage 1 security verification
+
+# PR code is untrusted. This workflow never receives repository secrets or
+# production credentials, and its jobs have only read access to contents.
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cross-spawn-stage1-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  windows-batch:
+    name: Windows / both installed graphs
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact PR head without stored credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Verify exact head and real Windows runner
+        shell: pwsh
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if ($env:RUNNER_OS -ne 'Windows') { throw 'A real Windows runner is required' }
+          if ((git rev-parse HEAD).Trim() -ne $env:EXPECTED_HEAD) {
+            throw 'Checkout is not the exact PR head'
+          }
+      - name: Use pinned Node release
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+      - name: Clean install root graph
+        shell: pwsh
+        run: |
+          $env:NPM_CONFIG_CACHE = Join-Path $env:RUNNER_TEMP 'npm-stage1-windows-root'
+          npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
+          if ($LASTEXITCODE -ne 0) { throw 'Root npm ci failed' }
+      - name: Clean install isolated EAS graph
+        shell: pwsh
+        working-directory: .github/preview-eas-cli
+        run: |
+          $env:NPM_CONFIG_CACHE = Join-Path $env:RUNNER_TEMP 'npm-stage1-windows-eas'
+          npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
+          if ($LASTEXITCODE -ne 0) { throw 'Isolated EAS npm ci failed' }
+      - name: Exercise both Windows batch paths without skips
+        shell: pwsh
+        env:
+          CROSS_SPAWN_WINDOWS_ACCEPTANCE: '1'
+        run: |
+          $result = & node --test --test-reporter=tap tests/preview/cross-spawn-stage1.test.mjs 2>&1
+          $exitCode = $LASTEXITCODE
+          $result | ForEach-Object { Write-Output $_ }
+          if ($exitCode -ne 0) { throw 'Windows batch regression failed' }
+          $summary = $result -join "`n"
+          foreach ($required in @('(?m)^# tests 6\r?$', '(?m)^# pass 6\r?$',
+              '(?m)^# fail 0\r?$', '(?m)^# (?:skip|skipped) 0\r?$')) {
+            if ($summary -notmatch $required) { throw "Missing acceptance summary: $required" }
+          }
+
+  npm-signatures:
+    name: Linux signatures / ${{ matrix.graph }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - graph: root
+            directory: .
+          - graph: eas
+            directory: .github/preview-eas-cli
+    steps:
+      - name: Checkout exact PR head without stored credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Verify exact head
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+      - name: Use pinned Node release
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+      - name: Clean install from committed lock
+        working-directory: ${{ matrix.directory }}
+        env:
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-stage1-signatures-${{ matrix.graph }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
+      - name: Verify npm registry signatures and Sigstore trust
+        working-directory: ${{ matrix.directory }}
+        env:
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-stage1-signatures-${{ matrix.graph }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          npm --version
+          npm audit signatures --registry=https://registry.npmjs.org/
+
+  npm-advisories:
+    name: Audit inventory / ${{ matrix.graph }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - graph: root
+            directory: .
+          - graph: eas
+            directory: .github/preview-eas-cli
+    steps:
+      - name: Checkout exact PR head without stored credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Verify exact head
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+      - name: Use pinned Node release
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+      - name: Clean install from committed lock
+        working-directory: ${{ matrix.directory }}
+        env:
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-stage1-audit-${{ matrix.graph }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
+      - name: Report every advisory and enforce existing floors
+        working-directory: ${{ matrix.directory }}
+        shell: bash
+        env:
+          GRAPH: ${{ matrix.graph }}
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-stage1-audit-${{ matrix.graph }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          audit_status=0
+          npm audit --json --registry=https://registry.npmjs.org/ > "$RUNNER_TEMP/npm-stage1-audit.json" || audit_status=$?
+          if (( audit_status > 1 )); then
+            echo "npm audit failed to produce a valid inventory (exit $audit_status)" >&2
+            exit "$audit_status"
+          fi
+          node - "$RUNNER_TEMP/npm-stage1-audit.json" "$GRAPH" <<'NODE'
+          const fs = require('node:fs');
+          const [file, graph] = process.argv.slice(2);
+          const report = JSON.parse(fs.readFileSync(file, 'utf8'));
+          const totals = report.metadata?.vulnerabilities;
+          if (!totals || !report.vulnerabilities) throw new Error('Incomplete npm audit response');
+          console.log('UTC', new Date().toISOString(), 'graph', graph, 'totals', JSON.stringify(totals));
+          for (const [name, finding] of Object.entries(report.vulnerabilities).sort()) {
+            const direct = finding.via.filter((v) => typeof v === 'object').map((v) => v.url?.split('/').pop() ?? v.name);
+            const inherited = finding.via.filter((v) => typeof v === 'string');
+            console.log(JSON.stringify({ name, severity: finding.severity, direct, inherited }));
+          }
+          if (graph === 'eas' && (totals.critical || totals.high || totals.moderate || totals.low > 2)) {
+            throw new Error('Existing isolated EAS advisory threshold failed');
+          }
+          if (graph === 'root' && totals.critical) {
+            throw new Error('Root Critical advisory remains');
+          }
+          NODE
