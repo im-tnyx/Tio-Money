@@ -46,6 +46,20 @@ verification failed while fetching Sigstore TUF metadata (HTTP 403);
 this is an unverified gate, not a pass. Windows execution and independent
 review are pending. No merge or production change is authorized.
 
+**2026-12-02 04:39 UTC review checkpoint:** Draft PR
+[#140](https://github.com/im-tnyx/Tio-Money/pull/140) published at
+`41158ebdf4699fa8f5ec89c2753b05adb95af515`, whose tree exactly
+matched the locally checked tree. Authenticated GitHub-linked author
+and committer are both `im-tnyx`. CI isolated signature verification
+passed, then static failed on the existing High threshold (4 versus
+0). A later local official-registry audit of the same isolated clean
+install returned 0 Critical, 6 High, 5 Moderate and 5 Low, including
+additional inherited package records. Root remains 0 Critical,
+4 Moderate and 1 Low in its 04:30 UTC snapshot. These changing
+counts require timestamped refresh, not security acceptance. Local
+signature verification remained blocked by Sigstore TUF HTTP 403;
+Windows and independent review are still pending.
+
 Rollback: keep the Draft PR unmerged, then use a normal reviewed
 revert commit on the branch if this candidate fails. Main's prior
 lockfiles remain intact. App 5032971, publisher v2 and production HOLD

@@ -12,13 +12,18 @@ clean installs, npm signature and integrity checks, fresh audits, Windows
 batch-spawn regression and existing functional tests before any merge
 decision. A Linux-only batch regression skip is not Windows acceptance.
 
-The current isolated audit still reports 4 High, 1 Moderate and 2 Low
-package findings after the Critical fix; root still reports 4 Moderate
-and 1 Low. These counts do not satisfy the isolated CI threshold.
+The 04:30 UTC isolated audit snapshot reported 4 High, 1 Moderate and
+2 Low package findings after the Critical fix; root reported 4 Moderate
+and 1 Low. A fresh isolated audit at 04:39 UTC reported 6 High,
+5 Moderate and 5 Low because additional inherited package findings
+were returned. Both snapshots had zero Critical. Refresh the full
+inventory at each review; neither snapshot satisfies the isolated CI
+threshold.
 Tar, diff and root minimatch major changes require a separate reviewed
 compatibility decision. Local `npm audit signatures` was blocked by
-HTTP 403 while downloading Sigstore TUF metadata, so signature verification
-remains pending. This Stage 1 candidate grants no security risk waiver,
+HTTP 403 while downloading Sigstore TUF metadata. The isolated GitHub
+CI signature step passed before its High-advisory assertion failed;
+root signature verification remains pending. This Stage 1 candidate grants no security risk waiver,
 merge permission or production activation. See the
 [task record](../../.ai/tasks/security/npm-crossspawn-20261202.md)
 for exact branch, checks and outstanding review.
