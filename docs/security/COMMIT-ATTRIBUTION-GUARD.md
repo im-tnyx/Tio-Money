@@ -5,7 +5,9 @@
 An owner revokes one exact receipt with a PR issue comment whose entire body is
 `<!-- rfc92-revoke-authority:v1\n{"repo":1462654174,"pr":NUMBER,"receipt_id":ID,"receipt_sha256":"SHA256","epoch":"EPOCH"}\n-->`.
 The digest is SHA-256 over the UTF-8 body returned by GitHub for that receipt comment.
-The genuine owner account, receipt ID, digest, PR, and epoch must agree. Confirmation
+The owner must post a new, unedited comment; editing an older comment into a
+revocation is not accepted and cannot backdate revocation. The genuine owner account,
+receipt ID, digest, PR, and epoch must agree. Confirmation
 requires an App-owned revocation check on the fixed baseline SHA and a version-2 journal
 reference. Posting the comment alone is not confirmation. Once acknowledged, its
 tombstone remains authoritative after comment edit or deletion. A comment deleted

@@ -53,7 +53,7 @@ class AttributionTests(unittest.TestCase):
         bound = guard.trusted_now(api)
         self.assertGreaterEqual(bound, datetime(2026, 12, 2, 0, 0, 2, tzinfo=timezone.utc))
         self.assertLess(bound, datetime(2026, 12, 2, 0, 0, 3, tzinfo=timezone.utc))
-        api.get.assert_called_once_with("rate_limit")
+        api.request.assert_called_once_with("GET", "/rate_limit")
         api.last_server_time = None
         with self.assertRaisesRegex(guard.EvidenceError, "missing-server-time"):
             guard.trusted_now(api)
@@ -367,6 +367,14 @@ class AuditTests(unittest.TestCase):
         with self.assertRaisesRegex(guard.EvidenceError, "revoked-owner-authorization"):
             guard.merge_receipt(api, 7, self.record, self.when)
         api.pages.return_value = ([self.comment], [])
+        with patch.object(guard, "revocation_tombstones", return_value=[{
+            **revoked, "comment_id": 27, "created_at": comment["created_at"]}]):
+            with self.assertRaisesRegex(guard.EvidenceError, "revoked-owner-authorization"):
+                guard.merge_receipt(api, 7, self.record, self.when)
+        edited = {**comment, "updated_at": "2026-11-29T12:30:00Z"}
+        api.pages.return_value = ([self.comment, edited], [])
+        self.assertEqual(guard.merge_receipt(api, 7, self.record, self.when)[0], 15)
+        self.assertEqual(guard.owner_revocations(api, 7), [])
         with patch.object(guard, "revocation_tombstones", return_value=[{
             **revoked, "comment_id": 27, "created_at": comment["created_at"]}]):
             with self.assertRaisesRegex(guard.EvidenceError, "revoked-owner-authorization"):

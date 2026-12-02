@@ -477,6 +477,8 @@ def merge_receipt(api, pr, expected, when):
             continue
         body = comment.get("body") or ""
         if body.startswith("<!-- rfc92-revoke-authority:v1"):
+            if comment.get("updated_at") != comment.get("created_at"):
+                continue  # Only an unedited comment can introduce a revocation.
             match_revocation = REVOCATION.fullmatch(body)
             require(match_revocation is not None and comment.get("performed_via_github_app") is None,
                     "malformed-owner-revocation")
@@ -565,6 +567,8 @@ def owner_revocations(api, pr):
         body = comment.get("body") or ""
         if not body.startswith("<!-- rfc92-revoke-authority:v1"):
             continue
+        if comment.get("updated_at") != comment.get("created_at"):
+            continue
         match = REVOCATION.fullmatch(body)
         require(match is not None and comment.get("performed_via_github_app") is None,
                 "malformed-owner-revocation")
@@ -589,7 +593,7 @@ def owner_revocations(api, pr):
 def trusted_now(api):
     """Return a conservative upper bound from a fresh GitHub HTTPS Date header."""
     started = time.monotonic()
-    api.get("rate_limit")
+    api.request("GET", "/rate_limit")
     elapsed = time.monotonic() - started
     require(0 <= elapsed <= 10, "stale-server-time")
     stamp = getattr(api, "last_server_time", None)

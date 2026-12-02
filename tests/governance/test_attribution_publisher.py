@@ -47,6 +47,20 @@ class ReleaseTests(unittest.TestCase):
         ), self.assertRaisesRegex(guard.EvidenceError, "revocation-journal-mismatch"):
             publisher.read_journal(api, publisher.CHECK)
 
+    def test_confirmed_tombstone_survives_changed_comment_without_blocking_publisher(self):
+        old = {"repo": guard.REPOSITORY_ID, "pr": 12, "receipt_id": 15,
+               "receipt_sha256": "a" * 64, "epoch": "v1", "comment_id": 27,
+               "created_at": "2026-12-02T00:00:00Z"}
+        changed = dict(old, receipt_sha256="b" * 64)
+        raw = {"version": 2, "candidates": [CANDIDATE], "revocations": [27]}
+        journal = {"id": ACTIVE[3], "output": {"text": json.dumps(raw)}}
+        app = Mock()
+        with patch.object(publisher, "check_state", return_value=journal), patch.object(
+            guard, "revocation_tombstones", return_value=[old]
+        ), patch.object(guard, "owner_revocations", return_value=[changed]):
+            publisher.persist_revocations(Mock(), app, ACTIVE, [PR], Mock())
+        app.repo.assert_not_called()
+
     def test_deterministic_release_separates_key_access(self):
         rendered = publisher.render(dict(MANIFEST))
         self.assertEqual(rendered, publisher.render(dict(MANIFEST)))

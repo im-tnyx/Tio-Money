@@ -483,8 +483,8 @@ def persist_revocations(read_api, app, active, prs, still_active):
     for pr in prs:
         for item in guard.owner_revocations(read_api, pr["pr"]):
             old = by_comment.get(item["comment_id"])
-            guard.require(old is None or old == item, "changed-revocation-evidence")
             if old is not None:
+                # A confirmed tombstone survives later comment edits or deletion.
                 continue
             marker = "rfc92-revocation:" + guard.digest(item)
             payload = {"name": guard.REVOCATION_CONTEXT, "head_sha": guard.BASELINE,
