@@ -61,6 +61,26 @@ class ReleaseTests(unittest.TestCase):
             publisher.persist_revocations(Mock(), app, ACTIVE, [PR], Mock())
         app.repo.assert_not_called()
 
+    def test_malformed_owner_revocation_does_not_block_red_reconciliation(self):
+        raw = {"version": 2, "candidates": [CANDIDATE], "revocations": []}
+        journal = {"id": ACTIVE[3], "output": {"text": json.dumps(raw)},
+                   "external_id": "rfc92-journal-v2:" + guard.digest(raw)}
+        malformed = {"id": 27, "user": {"id": guard.OWNER_ID, "login": "im-tnyx", "type": "User"},
+                     "created_at": "2026-12-02T00:00:00Z", "updated_at": "2026-12-02T00:00:00Z",
+                     "body": "<!-- rfc92-revoke-authority:v1\ninvalid-json\n-->"}
+        read_api, app = Mock(), Mock()
+        read_api.pages.return_value = ([malformed], [])
+        events = []
+        failure = {"pr": PR, "result": "failure", "reason": "malformed-owner-revocation"}
+        with patch.object(publisher, "check_state", return_value=journal), patch.object(
+            guard, "revocation_tombstones", return_value=[]
+        ), patch.object(publisher, "journal_state", return_value=(journal, {CANDIDATE})), patch.object(
+            publisher, "reconcile", side_effect=lambda *a, **k: events.append("red")
+        ), patch.object(publisher, "persist_journal", side_effect=lambda *a, **k: events.append("journal")):
+            publisher.persist_revocations(read_api, app, ACTIVE, [PR], Mock())
+            publisher.publish_snapshot(app, ACTIVE, (BASE, [PR], {CANDIDATE: [failure]}), Mock(), Mock())
+        self.assertEqual(events, ["red", "journal"])
+
     def test_deterministic_release_separates_key_access(self):
         rendered = publisher.render(dict(MANIFEST))
         self.assertEqual(rendered, publisher.render(dict(MANIFEST)))

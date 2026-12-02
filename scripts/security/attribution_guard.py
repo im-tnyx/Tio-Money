@@ -570,23 +570,27 @@ def owner_revocations(api, pr):
         if comment.get("updated_at") != comment.get("created_at"):
             continue
         match = REVOCATION.fullmatch(body)
-        require(match is not None and comment.get("performed_via_github_app") is None,
-                "malformed-owner-revocation")
+        if match is None or comment.get("performed_via_github_app") is not None:
+            continue  # Candidate evaluation rejects it; do not block unrelated red writes.
         try:
             item = json.loads(match[1], object_pairs_hook=unique_object)
         except (ValueError, EvidenceError):
-            raise EvidenceError("malformed-owner-revocation") from None
-        require(isinstance(item, dict) and set(item) == {
+            continue
+        valid = isinstance(item, dict) and set(item) == {
             "repo", "pr", "receipt_id", "receipt_sha256", "epoch",
         } and item["repo"] == REPOSITORY_ID and item["pr"] == pr
-                and type(item["receipt_id"]) is int and item["receipt_id"] > 0
-                and isinstance(item["receipt_sha256"], str)
-                and DIGEST.fullmatch(item["receipt_sha256"])
-                and isinstance(item["epoch"], str) and EPOCH.fullmatch(item["epoch"]),
-                "malformed-owner-revocation")
-        result.append({**item, "comment_id": positive(comment.get("id")),
-                       "created_at": comment.get("created_at")})
-        utc(result[-1]["created_at"])
+        if not valid or type(item["receipt_id"]) is not int or item["receipt_id"] <= 0 \
+                or not isinstance(item["receipt_sha256"], str) \
+                or not DIGEST.fullmatch(item["receipt_sha256"]) \
+                or not isinstance(item["epoch"], str) or not EPOCH.fullmatch(item["epoch"]):
+            continue
+        try:
+            entry = {**item, "comment_id": positive(comment.get("id")),
+                     "created_at": comment.get("created_at")}
+            utc(entry["created_at"])
+        except EvidenceError:
+            continue
+        result.append(entry)
     return result
 
 
