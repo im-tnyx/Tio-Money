@@ -65,7 +65,7 @@ test('verified EAS launcher extracts a benign streamed template', { skip: !requi
     mkdirSync(join(temp, 'template'));
     writeFileSync(join(temp, 'template', 'app.json'), '{}');
     const archive = join(temp, 'template.tgz');
-    await tar.create({ cwd: temp, file: archive, gzip: true }, ['template']);
+    await tar.create({ cwd: temp, file: archive, gzip: true, strict: true }, ['template']);
     await serve(readFileSync(archive), async (tarballUrl) => {
       const target = join(temp, 'out');
       await downloadTemplateAsync(target, { tarballUrl, version: 'fixture' });

@@ -22,9 +22,9 @@ test('patched EAS archive APIs roundtrip and reject parent traversal', { skip: !
     mkdirSync(source); mkdirSync(target);
     writeFileSync(join(source, 'file.txt'), 'archive roundtrip');
     const archive = join(temp, 'roundtrip.tar.gz');
-    await tar.c({ cwd: source, file: archive, gzip: true }, ['file.txt']);
+    await tar.c({ cwd: source, file: archive, gzip: true, strict: true }, ['file.txt']);
     const listed = [];
-    await tar.list({ file: archive, onentry: (entry) => listed.push([entry.type, entry.path]) });
+    await tar.list({ file: archive, strict: true, onEntry: (entry) => listed.push([entry.type, entry.path]) });
     assert.deepEqual(listed, [['File', 'file.txt']]);
     await tar.x({ cwd: target, file: archive });
     assert.equal(readFileSync(join(target, 'file.txt'), 'utf8'), 'archive roundtrip');
