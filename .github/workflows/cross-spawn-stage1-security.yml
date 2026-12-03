@@ -41,7 +41,7 @@ jobs:
       - name: Use pinned Node release
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version-file: .nvmrc
+          node-version: '22.23.5' # Windows libuv path and handle stat use consistent device IDs
       - name: Clean install root graph
         shell: pwsh
         run: |
@@ -149,6 +149,11 @@ jobs:
           }
           NODE
           exit "$audit_status"
+      - name: Read first-attempt root signature evidence
+        if: failure() && matrix.graph == 'root'
+        env:
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-stage1-signatures-root-${{ github.run_id }}-${{ github.run_attempt }}
+        run: node scripts/security/read-npm-signature-evidence.mjs "$(command -v npm)"
       - name: Exercise isolated dependency compatibility
         if: matrix.graph == 'eas'
         env:

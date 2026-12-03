@@ -184,3 +184,7 @@ adapter/lock/workflow source through a normal reviewed commit if acceptance
 fails. After any later authorized merge, a normal reviewed revert is needed;
 never delete or rewrite historical failed CI evidence. Production and app
 development HOLD remain.
+
+## 2026-12-03 — Expo SDK 58 alignment and Windows archive verification
+
+Codex continued [RFC #139](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7372407454) on existing PR #140 from `1f022450c913815629f4941e51055a4132212b8a`. Independent inspection verified both official tarball digests, registry signatures and keyed publish attestations for expo 58.1.1 and expo-router 58.0.34. npm 10.9.2 resolved the root lock including the required Expo CLI, Metro and build-tool updates. Local clean install, zero root audit findings and npm run check passed (174 app passes, 154 preview passes and three platform skips). Windows EAS now requires Node 22.23.5 for consistent path and open-handle identity. The Windows gate checks distinct-file and same-file identities before exercising strict archive operations. Linux uses the prior verifier toolchain. A failure-only step reads bounded public signer IDs and hashes from that attempt's cache. Exact-HEAD hosted results and review are recorded in RFC #139. Production HOLD.

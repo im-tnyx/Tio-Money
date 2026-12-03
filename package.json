@@ -23,10 +23,10 @@
     "preview:test": "node --test tests/preview/*.test.mjs"
   },
   "dependencies": {
-    "expo": "~58.1.0",
+    "expo": "58.1.1",
     "expo-constants": "~58.0.16",
     "expo-linking": "~58.0.17",
-    "expo-router": "~58.0.33",
+    "expo-router": "58.0.34",
     "expo-sqlite": "~58.0.17",
     "expo-status-bar": "~58.0.5",
     "expo-updates": "~58.0.23",

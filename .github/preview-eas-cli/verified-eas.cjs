@@ -11,6 +11,11 @@ const { dirname, join } = require('node:path');
 const { PassThrough, Writable } = require('node:stream');
 const cliRoot = dirname(require.resolve('./verified-eas.cjs'));
 
+// This Windows runtime has matching path and handle file identity semantics.
+if (process.platform === 'win32' && process.versions.node !== '22.23.5') {
+  throw new Error('Verified EAS on Windows requires Node 22.23.5');
+}
+
 function requireInstalled(name) {
   const expected = realpathSync(join(cliRoot, 'node_modules', name));
   const manifest = require.resolve(`${name}/package.json`);

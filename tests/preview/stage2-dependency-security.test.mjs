@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { once } from 'node:events';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstat, open } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -21,6 +22,19 @@ test('patched EAS archive APIs roundtrip and reject parent traversal', { skip: !
     const target = join(temp, 'target');
     mkdirSync(source); mkdirSync(target);
     writeFileSync(join(source, 'file.txt'), 'archive roundtrip');
+    const sample = join(source, 'file.txt');
+    const other = join(temp, 'other.txt');
+    writeFileSync(other, 'archive roundtrip');
+    const pathStat = await lstat(sample, { bigint: true });
+    const handle = await open(sample, 'r');
+    try {
+      const handleStat = await handle.stat({ bigint: true });
+      const otherStat = await lstat(other, { bigint: true });
+      assert.deepEqual([pathStat.dev, pathStat.ino], [handleStat.dev, handleStat.ino]);
+      assert.notDeepEqual([otherStat.dev, otherStat.ino], [handleStat.dev, handleStat.ino]);
+    } finally {
+      await handle.close();
+    }
     const archive = join(temp, 'roundtrip.tar.gz');
     await tar.c({ cwd: source, file: archive, gzip: true, strict: true }, ['file.txt']);
     const listed = [];
