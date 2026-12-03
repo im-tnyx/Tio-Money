@@ -12,23 +12,23 @@ const ROOT = dirname(fileURLToPath(import.meta.url));
 const REGISTRY = 'https://registry.npmjs.org';
 const PATCHES = Object.freeze({
   // Target only the old resolved versions: do not downgrade nested minimatch 9/10.
-  'node-forge@1.4.0': '1.4.3',
+  'node-forge@1.4.0': '1.4.4',
   'minimatch@5.1.2': '5.1.8',
   'nanoid@3.3.8': '3.3.18',
   '@expo/eas-json@27.4.1': Object.freeze({ joi: '17.13.9' }),
-  'eas-cli@27.4.1': Object.freeze({ joi: '17.13.9', ajv: '8.18.0', yaml: '2.8.3', 'ts-deepmerge': '8.0.0' }),
+  'eas-cli@27.4.1': Object.freeze({ joi: '17.13.9', ajv: '8.18.0', yaml: '2.8.3', 'ts-deepmerge': '8.0.0', ws: '8.23.1', diff: '8.0.3' }),
   '@expo/build-tools@27.4.1': Object.freeze({ joi: '17.13.9' }),
-  '@expo/config@55.0.10': Object.freeze({ glob: '14.0.2' }),
-  '@expo/config@11.0.13': Object.freeze({ glob: '14.0.2' }),
-  '@expo/config-plugins@55.0.7': Object.freeze({ glob: '14.0.2' }),
-  '@expo/config-plugins@10.1.2': Object.freeze({ glob: '14.0.2' }),
-  'sucrase@3.35.0': Object.freeze({ glob: '14.0.2' }),
-  'glob@14.0.2': Object.freeze({ minimatch: '11.0.1' }),
-  '@oclif/core@4.14.0': Object.freeze({ minimatch: '11.0.1' }),
+  '@expo/config@55.0.10': Object.freeze({ glob: '14.0.7' }),
+  '@expo/config@11.0.13': Object.freeze({ glob: '14.0.7' }),
+  '@expo/config-plugins@55.0.7': Object.freeze({ glob: '14.0.7' }),
+  '@expo/config-plugins@10.1.2': Object.freeze({ glob: '14.0.7' }),
+  'sucrase@3.35.0': Object.freeze({ glob: '14.0.7' }),
+  'glob@14.0.7': Object.freeze({ minimatch: '11.0.10' }),
+  '@oclif/core@4.14.0': Object.freeze({ minimatch: '11.0.10' }),
   '@expo/bunyan@4.0.1': Object.freeze({ uuid: '11.1.1' }),
   '@expo/rudder-sdk-node@1.1.1': Object.freeze({ uuid: '11.1.1' }),
   'xcode@3.0.1': Object.freeze({ uuid: '11.1.1' }),
-  'tar@7.5.19': '7.5.21',
+  'tar@7.5.19': '8.1.0',
 });
 
 export function createCandidateManifest(input) {

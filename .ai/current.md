@@ -1,3 +1,45 @@
+## Root verifier correction — 2026-12-03
+
+PR #140 uses pinned npm 11.19.1 for root signature verification under the [RFC #139 decision](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7380886842). The official verifier validates signatures and attestations. A report check requires signed SLSA subjects for the three named packages. Exact-HEAD results and review belong in the RFC. Production HOLD continues.
+
+## 2026-12-03 — Expo SDK 58 alignment and Windows archive verification
+
+Codex continued [RFC #139](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7372407454) on existing PR #140 from `1f022450c913815629f4941e51055a4132212b8a`. Independent inspection verified both official tarball digests, registry signatures and keyed publish attestations for expo 58.1.1 and expo-router 58.0.34. npm 10.9.2 resolved the root lock including the required Expo CLI, Metro and build-tool updates. Local clean install, zero root audit findings and npm run check passed (174 app passes, 154 preview passes and three platform skips). Windows EAS now requires Node 22.23.5 for consistent path and open-handle identity. The Windows gate checks distinct-file and same-file identities before exercising strict archive operations. Linux uses the prior verifier toolchain. A failure-only step reads bounded public signer IDs and hashes from that attempt's cache. Exact-HEAD hosted results and review are recorded in RFC #139. Production HOLD.
+
+## 2026-12-03 — owner-approved tar 8 compatibility candidate
+
+Existing Draft [#140](https://github.com/im-tnyx/Tio-Money/pull/140)
+continues on `security/npm-crossspawn-eas-20261202` under
+[bounded owner approval](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7370673987).
+Official tar 8.1.0 is locked for EAS CLI 27.4.1; a version-checked
+launcher adapts EAS new's stream extraction and the trusted manual preview
+workflow loads it from protected `GITHUB_SHA`. Local clean install, zero
+isolated advisories, 28 targeted tests and workflow lint passed before
+publication. Real Windows, both current-head signatures, static CI and
+independent final-head review are pending. No activation, merge or waiver;
+production and app-development HOLD.
+
+## 2026-12-02 — execution-mode dependency remediation
+
+Existing [#140](https://github.com/im-tnyx/Tio-Money/pull/140) / [task](tasks/security/npm-crossspawn-20261202.md) continues under [technical PROCEED](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7353050093). Root audit clear; isolated tar remains High after rejecting incompatible tar 8. Thresholds unchanged; production and app-development HOLD. Current hosted evidence must be reverified.
+
+## 2026-12-02 — Stage 1 cross-spawn Critical remediation
+
+Gate 6C.3B.2C [scoped PROCEED](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7348673940)
+assigns Codex the four-path, `pull_request`-only Windows and npm signature
+verification change on Draft PR #140 from `9a7d0f0ea18edaadfcaf49b0576b5b46e6f42e48`.
+Actual Windows, both signatures and independent exact-HEAD review remain
+acceptance gates. Advisory thresholds and production HOLD remain in force.
+
+[TM-SEC-NPM-CROSSSPAWN-20261202-001](tasks/security/npm-crossspawn-20261202.md)
+is assigned to Codex on `security/npm-crossspawn-eas-20261202` from verified
+main `6e4f226117e08a72a2e3049ca622b49c0df6257f`, under the
+[scoped PROCEED](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7334956462).
+Stage 1 changes only root and isolated EAS CLI `cross-spawn` resolution,
+with security regression and task documentation. Other advisories, root
+Dependabot PRs #128/#129 and PR #138 remain separate. Draft review, Windows
+execution and npm signature verification are pending. Production HOLD.
+
 ## 2026-11-29 — RFC #92 attribution guard
 
 Gate 3 credential-free review for [TM-GOV-ATTR-20261123-001](tasks/governance/attribution-guard-20261123.md), assigned to Codex on `feat/rfc92-attribution-guard` from `6077e0d8d210060c020319066f021aab23eb3ff1`. Gate 2A.3 residual verification and Gate 6 activation remain HOLD. [Bounded Gate 2B PROCEED](https://github.com/im-tnyx/Tio-Money/issues/92#issuecomment-7259954482)

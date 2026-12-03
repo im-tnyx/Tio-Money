@@ -1,5 +1,33 @@
 # Repository security baseline — setup and verification
 
+## Stage 1 npm Critical advisory (2026-12-02)
+
+[RFC #139](https://github.com/im-tnyx/Tio-Money/issues/139) and its
+[bounded PROCEED](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7334956462)
+scope a separate Draft PR to resolve CVE-2026-137199 /
+GHSA-ghv9-86vm-4v8m in both the root and isolated EAS CLI npm graphs.
+Official npm resolution selected `cross-spawn@7.1.2` (patched 7.x);
+EAS CLI remains 27.4.1 and Expo SDK is unchanged. The candidate must pass
+clean installs, npm signature and integrity checks, fresh audits, Windows
+batch-spawn regression and existing functional tests before any merge
+decision. A Linux-only batch regression skip is not Windows acceptance.
+
+The 04:30 UTC isolated audit snapshot reported 4 High, 1 Moderate and
+2 Low package findings after the Critical fix; root reported 4 Moderate
+and 1 Low. A fresh isolated audit at 04:39 UTC reported 6 High,
+5 Moderate and 5 Low because additional inherited package findings
+were returned. Both snapshots had zero Critical. Refresh the full
+inventory at each review; neither snapshot satisfies the isolated CI
+threshold.
+Tar, diff and root minimatch major changes require a separate reviewed
+compatibility decision. Local `npm audit signatures` was blocked by
+HTTP 403 while downloading Sigstore TUF metadata. The isolated GitHub
+CI signature step passed before its High-advisory assertion failed;
+root signature verification remains pending. This Stage 1 candidate grants no security risk waiver,
+merge permission or production activation. See the
+[task record](../../.ai/tasks/security/npm-crossspawn-20261202.md)
+for exact branch, checks and outstanding review.
+
 **Status:** Configuration MERGED via [PR #58](https://github.com/im-tnyx/Tio-Money/pull/58) on 2026-11-22 IST. Source RFC and decision:
 [Security baseline issue #57](https://github.com/im-tnyx/Tio-Money/issues/57).
 **Observed on:** 2026-11-22. The facts below describe the then-current `main` SHA
@@ -91,3 +119,27 @@ GitHub guidance: [CodeQL default setup](https://docs.github.com/en/code-security
 - **Expo package gate:** [#66](https://github.com/im-tnyx/Tio-Money/pull/66) proposes `react-native-svg@15.16.1`, while current Expo 58 `expo install --check` expects `15.16.0`; [#67](https://github.com/im-tnyx/Tio-Money/pull/67) proposes `react@19.3.1`, while Expo 58 expects `19.3.0`. Both `static` runs FAIL at compatibility verification. Do not override Expo's pinning or blindly merge; keep existing React/React DOM and SVG compatible until a separately tested coordinated Expo/React upgrade. Version-update proposals do not necessarily fix alerts.
 - **Dependabot security alerts:** Repository owner reported **one Moderate and one Low** open alert. This connected GitHub API does **not** expose their advisory/package/manifest data (alerts endpoint access rejected); therefore **package, GHSA, reachable code path and patched version remain UNVERIFIED**. The historical isolated EAS CLI `npm audit` result of **2 Low entries** is not interchangeable with GitHub's open-alert count. Inspect each alert in the owner [Dependabot Security UI](https://github.com/im-tnyx/Tio-Money/security/dependabot), record affected manifest path, package/transitive parent, version ranges, GHSA, exploitability and compatible fix in Issue #57, then address Moderate first in a dedicated bounded security PR; do not dismiss any alert without a separately evidenced decision.
 - **Source/scope and permission:** PR #53 currency/FX is separately open with 3/3 core CI PASS after non-force reconciliation; no physical Android/iOS QR-free UI/refresh/a11y acceptance observed. PR #68 is documentation only. Nothing here authorizes merge of #53/#64–#68, editing repo security settings, secret access, privileged previews or auto-merge.
+
+## Isolated EAS tar 8 compatibility contract — 2026-12-03 candidate
+
+Draft PR #140 uses official npm tar 8.1.0 in the isolated EAS CLI 27.4.1
+graph. EAS 27.4.1's `new` command expects tar 7's writable extraction
+stream; tar 8 uses an async input API. The version-checked
+`.github/preview-eas-cli/verified-eas.cjs` launcher adapts only that stream
+call. Its trusted source comes from the protected dispatch revision, not
+the previewed PR. It rejects unexpected package resolution or version and
+does not modify installed package bytes. Malformed or escaping archives
+must fail and leave no partial template. Tar create/list/file extraction
+remain native. The manual EAS preview workflow retains owner dispatch,
+exact PR scope, isolated lock, clean install, normal npm signatures and
+environment-scoped token boundaries. No publisher has been activated.
+
+Acceptance requires fresh exact-HEAD root and isolated clean installs,
+official lockfile SHA-512 and `npm audit signatures` with TLS/TUF intact,
+the unchanged zero Critical/High/Moderate isolated threshold, actual Windows
+stream and archive containment tests with zero skipped acceptance tests,
+EAS CLI build/update/new smoke, app functional and Android/iOS export checks,
+and independent review of the trusted workflow/launcher. A locally clear
+audit or an unmerged Draft does not release production HOLD. The earlier
+tar 7 High and npm signature failures remain preserved as historical
+evidence; their original signature root cause is still unresolved.

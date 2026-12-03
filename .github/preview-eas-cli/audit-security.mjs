@@ -7,17 +7,19 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
 export const RESEARCHED_FLOORS = Object.freeze({
-  'node-forge': Object.freeze({ 1: '1.4.3' }),
+  'node-forge': Object.freeze({ 1: '1.4.4' }),
   ajv: Object.freeze({ 8: '8.18.0' }),
   yaml: Object.freeze({ 2: '2.8.3' }),
   minimatch: Object.freeze({
     3: '3.1.4', 4: '4.2.5', 5: '5.1.8', 6: '6.2.2',
-    7: '7.4.8', 8: '8.0.6', 9: '9.0.7', 10: '10.2.3', 11: '11.0.1',
+    7: '7.4.8', 8: '8.0.6', 9: '9.0.7', 10: '10.2.3', 11: '11.0.8',
   }),
   nanoid: Object.freeze({ 3: '3.3.18', 5: '5.1.16' }),
   joi: Object.freeze({ 17: '17.13.9', 18: '18.3.1' }),
-  tar: Object.freeze({ 7: '7.5.21' }),
-  glob: Object.freeze({ 6: '6.0.0', 14: '14.0.2' }),
+  tar: Object.freeze({ 7: '7.5.24', 8: '8.0.2' }),
+  glob: Object.freeze({ 6: '6.0.0', 14: '14.0.6' }),
+  ws: Object.freeze({ 8: '8.23.0' }),
+  diff: Object.freeze({ 4: '4.0.4', 8: '8.0.3' }),
   uuid: Object.freeze({ 11: '11.1.1' }),
   'ts-deepmerge': Object.freeze({ 8: '8.0.0' }),
 });

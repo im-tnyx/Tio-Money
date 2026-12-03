@@ -797,6 +797,10 @@ jobs:
           mkdir -p "$EAS_CLI_ROOT"
           cp .github/preview-eas-cli/package.json "$EAS_CLI_ROOT/package.json"
           cp .github/preview-eas-cli/package-lock.json "$EAS_CLI_ROOT/package-lock.json"
+          # Read the adapter from the trusted dispatch revision, not the PR checkout.
+          test "$(git ls-tree "$GITHUB_SHA" -- .github/preview-eas-cli/verified-eas.cjs | cut -d' ' -f1)" = 100644
+          git show "${GITHUB_SHA}:.github/preview-eas-cli/verified-eas.cjs" > "$EAS_CLI_ROOT/verified-eas.cjs"
+          chmod 500 "$EAS_CLI_ROOT/verified-eas.cjs"
           node - "$EAS_CLI_ROOT/package.json" "$EAS_CLI_ROOT/package-lock.json" "$EAS_CLI_VERSION" <<'NODE'
           const fs = require('node:fs');
           const [manifestFile, lockFile, approved] = process.argv.slice(2);
@@ -829,7 +833,7 @@ jobs:
           const [file, approved] = process.argv.slice(2);
           if (require(file).version !== approved) throw Error('Installed EAS CLI version mismatch');
           NODE
-          "$EAS_CLI_ROOT/node_modules/.bin/eas" --version
+          "$EAS_CLI_ROOT/verified-eas.cjs" --version
 
       - name: Require the exact Draft OTA artifact identifier
         if: inputs.operation == 'publish_draft_update'
@@ -913,7 +917,7 @@ jobs:
             echo "::error::Missing environment-scoped EXPO_TOKEN; owner must configure it securely"
             exit 1
           fi
-          eas="$RUNNER_TEMP/tio-money-verified-eas-cli/node_modules/.bin/eas"
+          eas="$RUNNER_TEMP/tio-money-verified-eas-cli/verified-eas.cjs"
           if [[ "$TARGET_OPERATION" == "publish_draft_update" ]]; then
             helper="$RUNNER_TEMP/draft-eas-update.mjs"
             branch="$(env -u EXPO_TOKEN node "$helper" branch "$PR_NUMBER")"
