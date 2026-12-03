@@ -1,5 +1,9 @@
 # TM-GOV-ATTR-20261123-001 — Strict commit identity and attribution
 
+## 2026-12-03 — independent-review regression follow-up on PR #138
+
+Existing Draft PR #138 branch `fix/rfc92-revocation-reconciliation-20261202`, verified parent HEAD `f3ae47760209c7eb10232ba8768cacb710946e08`. Codex implements a focused test-only disposition of the independent reviewer's P2 gap: exercise the real HTTP `Date`/`Age` response path, trusted API root, and cache/missing/invalid date rejection. `python3 -m unittest discover -s tests/governance` passed 98 tests locally; exact-HEAD CI and re-review are pending publication. No issuer/guard policy, publisher source or workflow is changed. Original protected-path receipt-expiry P1 remains OPEN, and actor-path evidence remains unavailable with Rule Insights API HTTP 403. Production and app-development HOLD continue; no merge or activation is authorized.
+
 ## 2026-12-02 — Gate 6C.2 source-only remediation draft
 
 Technical PROCEED and Codex assignment: [RFC #92 Gate 6C.2](https://github.com/im-tnyx/Tio-Money/issues/92#issuecomment-7334024020). Branch `fix/rfc92-revocation-reconciliation-20261202` begins at verified stacked #135 HEAD `8916ae18e035b62a4ebff76d43ba11d6871aafbd`; #134 fixes remain in ancestry. Main was `6e4f226117e08a72a2e3049ca622b49c0df6257f`. Actual model: `gpt-6.2-sol`. This is source preparation under production HOLD, with no live journal migration, dispatch, release, settings, credential, merge, or activation action. Original expiry P1 stays OPEN; actor-path diagnosis remains separate and unresolved.

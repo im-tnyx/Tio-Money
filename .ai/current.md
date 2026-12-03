@@ -1,3 +1,7 @@
+## 2026-12-03 — PR #138 independent-review regression follow-up
+
+An independent source reviewer found a P2 coverage gap in fresh GitHub Date/Age parsing. A focused HTTP-response regression now covers the API root, accepted Date and rejection of cached, invalid and absent Date headers; the governance suite passes 98 tests locally. Exact-HEAD hosted review remains pending. The original expiry P1 and historical actor-path evidence remain unresolved; production and app-development HOLD continue.
+
 ## 2026-12-02 — execution-mode governance verification
 
 Existing [#138](https://github.com/im-tnyx/Tio-Money/pull/138): 97 governance tests pass, with publisher-entry regression for malformed revocations. [Acceptance/merge/cleanup evidence](../docs/security/GOVERNANCE-ACCEPTANCE.md) distinguishes verified source and live rules from pending acceptance. Existing #140 dependency remediation continues; historical actor rule-suite access is HTTP 403. Original expiry P1, tar High and production/application-development HOLD remain.

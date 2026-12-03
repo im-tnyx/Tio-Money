@@ -47,6 +47,36 @@ def evidence(data, **kwargs):
 
 
 class AttributionTests(unittest.TestCase):
+    def test_github_request_binds_api_root_fresh_date_and_rejects_cache(self):
+        class Response:
+            def __init__(self, headers):
+                self.headers = headers
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def read(self, _):
+                return b'{}'
+
+        api = guard.GitHub("test-only-token")
+        good_date = "Wed, 02 Dec 2026 12:00:00 GMT"
+        with patch.object(api.opener, "open", return_value=Response({"Date": good_date})) as open_api:
+            self.assertEqual(api.request("GET", "/rate_limit"), ({}, ""))
+            self.assertEqual(open_api.call_args.args[0].full_url, "https://api.github.com/rate_limit")
+            self.assertEqual(api.last_server_time, datetime(2026, 12, 2, 12, tzinfo=timezone.utc))
+
+        for headers, error in [
+            ({"Date": good_date, "Age": "1"}, "cached-server-time"),
+            ({"Date": "invalid"}, "invalid-server-time"),
+            ({}, "invalid-server-time"),
+        ]:
+            with self.subTest(headers=headers), patch.object(api.opener, "open", return_value=Response(headers)):
+                with self.assertRaisesRegex(guard.EvidenceError, error):
+                    api.request("GET", "/rate_limit")
+
     def test_trusted_time_requires_fresh_api_date(self):
         api = Mock()
         api.last_server_time = datetime(2026, 12, 2, tzinfo=timezone.utc)
