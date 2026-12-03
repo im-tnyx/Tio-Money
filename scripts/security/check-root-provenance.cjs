@@ -1,6 +1,7 @@
 // Called only after the official verifier succeeds. Require positive evidence
 // from its report for the packages covered by the root provenance decision.
 const assert = require('node:assert/strict');
+const { Buffer } = require('node:buffer');
 module.exports = function checkRootProvenance(report) {
   assert.deepEqual(report.invalid, []);
   assert.deepEqual(report.missing, []);
