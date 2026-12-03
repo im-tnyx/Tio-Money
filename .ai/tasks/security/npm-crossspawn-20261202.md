@@ -137,3 +137,50 @@ Current-branch security CI now also triggers on security/** pushes, with exact g
 Exact-HEAD security push run 46933218304 exposed npm 10.9.2 EAS clean-install failure and a root signature failure; both original red results are retained. Local npm 10.9.2 reproduced EUSAGE: ts-node's diff@4.0.4 was absent from the npm-11-generated lock. Regenerating with CI's npm 10 added only that in-range, advisory-unaffected nested record; frozen installs under both npm 10 and 11 then passed. Signature capture now emits only a sanitized error code annotation and preserves the underlying npm exit. Signature/TUF policy is unchanged. No current signature success is inferred from earlier jobs. The nested diff 4 line lies outside GHSA-73rr-hh4g-fpgx's >=6.0.0 range. Hosted log download is currently blocked by the environment's outbound policy; job steps/annotations remain readable.
 
 Run 46933397632 verified root and isolated npm signatures and root advisory inventory at e93f46a. Both Windows clean installs and all six cross-spawn batch tests passed. The new glob compatibility test failed on Windows: glob returns native path separators while the fixture expected POSIX strings. The test now normalizes separators before comparing the same exact selected paths; ignore/dotfile/brace assertions remain. Prior failure is retained (also reproduced with annotations in run 46933492122). No runtime matching behavior or security assertion is disabled. Current signature successes do not explain historical failed registry responses.
+
+## Owner-approved tar 8 compatibility adaptation — 2026-12-03
+
+[Scoped owner approval and technical assignment](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7370673987) extends the existing #140 branch from exact HEAD
+`78e8f84efce741fc85397b8aa872d672073738d8`. Codex owns this bounded
+implementation. The earlier tar 7.5.24 checkpoint and failed High CI remain
+historical evidence. No new branch, RFC, App, credential, threshold or
+publisher activation is authorized.
+
+Official npm resolution locks `tar@8.1.0` for the exact EAS 27.4.1 parent.
+The reviewed tarball SHA-512 is
+`sha512-0QsCa04wk0hddEWM4hSNMtgewhgvFTW+KzMKJzsSIGO2/snEWyaD9s72p9Is8SXHvbd6sxjInzzT39/yxOWTTw==`.
+`verified-eas.cjs` runs only from the isolated locked CLI root, verifies
+both installed versions and that EAS resolves that same tar package, and
+adapts only EAS new's old `tar.extract({cwd,strip:1})` writable-stream call
+to tar 8's input/promise API. File-based tar APIs remain native. Strict
+extraction rejects malformed, traversal and escaping symlink templates;
+EAS removes the partial output. The launcher changes no installed npm
+package bytes or lifecycle scripts.
+
+The manual owner-gated EAS preview workflow obtains the launcher from the
+trusted `GITHUB_SHA` dispatch revision, not the PR checkout, checks its
+regular-file mode, and copies it to the isolated CLI root before npm
+signature verification and any `EXPO_TOKEN` step. Its `eas` invocation now
+uses that reviewed executable. Existing PR source-only scope excludes
+`.github/preview-eas-cli`, so an untrusted PR cannot supply a replacement
+launcher. The unprivileged security workflow runs real Windows and Linux
+acceptance tests after separate clean graph installs, with seven tar/glob/
+WebSocket/diff and launcher tests and zero skips required on Windows. All
+existing permissions, credentials, pins, TLS/TUF and audit thresholds remain.
+
+Local pre-publication evidence: copied official tar 8.1.0 package/lock
+integrity matched npm registry metadata; clean `npm ci --ignore-scripts`
+passed in the isolated graph on Node 24.22.3/npm 11.19.1; fresh isolated
+`npm audit --json` returned zero findings; targeted 28/28 tests and workflow
+lint passed. A first local temporary package-only `npm audit signatures`
+failed `Failed to download` and was not retried for a green result. Exact-
+HEAD hosted signatures, real Windows and the full required static gate are
+pending until publication; no security acceptance is claimed. A new
+independent reviewer must assess the final HEAD, particularly the trusted
+workflow copy and adapter's stream errors, containment and CLI scope.
+
+Rollback before merge: keep this Draft PR unmerged and revert the bounded
+adapter/lock/workflow source through a normal reviewed commit if acceptance
+fails. After any later authorized merge, a normal reviewed revert is needed;
+never delete or rewrite historical failed CI evidence. Production and app
+development HOLD remain.

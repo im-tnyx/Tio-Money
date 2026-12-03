@@ -72,14 +72,21 @@ jobs:
 
       - name: Exercise archive, glob, WebSocket and diff compatibility
         shell: pwsh
+        env:
+          EAS_TAR8_ACCEPTANCE: '1'
         run: |
-          $result = & node --test --test-reporter=tap tests/preview/stage2-dependency-security.test.mjs 2>&1
+          $result = & node --test --test-reporter=tap tests/preview/stage2-dependency-security.test.mjs tests/preview/verified-eas-tar8.test.mjs 2>&1
           $exitCode = $LASTEXITCODE
           $result | ForEach-Object { Write-Output $_ }
           if ($exitCode -ne 0) {
             $result | Where-Object { $_ -match '^not ok|^\s*(error|message|expected|actual):' } |
               ForEach-Object { Write-Output ("::error::" + $_.ToString().Replace('%', '%25')) }
             throw 'Dependency compatibility failed'
+          }
+          $summary = $result -join "`n"
+          foreach ($required in @('(?m)^# tests 7\r?$', '(?m)^# pass 7\r?$',
+              '(?m)^# fail 0\r?$', '(?m)^# (?:skip|skipped) 0\r?$')) {
+            if ($summary -notmatch $required) { throw "Missing EAS compatibility summary: $required" }
           }
 
   npm-signatures:
@@ -144,7 +151,9 @@ jobs:
           exit "$audit_status"
       - name: Exercise isolated dependency compatibility
         if: matrix.graph == 'eas'
-        run: node --test tests/preview/stage2-dependency-security.test.mjs
+        env:
+          EAS_TAR8_ACCEPTANCE: '1'
+        run: node --test tests/preview/stage2-dependency-security.test.mjs tests/preview/verified-eas-tar8.test.mjs
 
   npm-advisories:
     name: Audit inventory / ${{ matrix.graph }}

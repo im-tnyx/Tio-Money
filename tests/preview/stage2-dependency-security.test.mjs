@@ -23,15 +23,19 @@ test('patched EAS archive APIs roundtrip and reject parent traversal', { skip: !
     writeFileSync(join(source, 'file.txt'), 'archive roundtrip');
     const archive = join(temp, 'roundtrip.tar.gz');
     await tar.c({ cwd: source, file: archive, gzip: true }, ['file.txt']);
+    const listed = [];
+    await tar.list({ file: archive, onentry: (entry) => listed.push([entry.type, entry.path]) });
+    assert.deepEqual(listed, [['File', 'file.txt']]);
     await tar.x({ cwd: target, file: archive });
     assert.equal(readFileSync(join(target, 'file.txt'), 'utf8'), 'archive roundtrip');
     const header = Buffer.alloc(512);
     new tar.Header({ path: '../escaped', size: 1, mode: 0o600, type: 'File' }).encode(header);
     const warnings = [];
-    const extractor = tar.x({ cwd: target, onwarn: (code) => warnings.push(code) });
-    const ended = once(extractor, 'end');
-    extractor.end(Buffer.concat([header, Buffer.from('x'), Buffer.alloc(511 + 1024)]));
-    await ended;
+    await tar.x({
+      cwd: target,
+      input: Buffer.concat([header, Buffer.from('x'), Buffer.alloc(511 + 1024)]),
+      onwarn: (code) => warnings.push(code),
+    });
     assert.equal(existsSync(join(temp, 'escaped')), false);
     assert.ok(warnings.includes('TAR_ENTRY_ERROR'));
   } finally { rmSync(temp, { recursive: true, force: true }); }

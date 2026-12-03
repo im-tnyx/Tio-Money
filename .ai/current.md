@@ -1,3 +1,16 @@
+## 2026-12-03 — owner-approved tar 8 compatibility candidate
+
+Existing Draft [#140](https://github.com/im-tnyx/Tio-Money/pull/140)
+continues on `security/npm-crossspawn-eas-20261202` under
+[bounded owner approval](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7370673987).
+Official tar 8.1.0 is locked for EAS CLI 27.4.1; a version-checked
+launcher adapts EAS new's stream extraction and the trusted manual preview
+workflow loads it from protected `GITHUB_SHA`. Local clean install, zero
+isolated advisories, 28 targeted tests and workflow lint passed before
+publication. Real Windows, both current-head signatures, static CI and
+independent final-head review are pending. No activation, merge or waiver;
+production and app-development HOLD.
+
 ## 2026-12-02 — execution-mode dependency remediation
 
 Existing [#140](https://github.com/im-tnyx/Tio-Money/pull/140) / [task](tasks/security/npm-crossspawn-20261202.md) continues under [technical PROCEED](https://github.com/im-tnyx/Tio-Money/issues/139#issuecomment-7353050093). Root audit clear; isolated tar remains High after rejecting incompatible tar 8. Thresholds unchanged; production and app-development HOLD. Current hosted evidence must be reverified.

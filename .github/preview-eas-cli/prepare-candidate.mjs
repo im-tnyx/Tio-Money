@@ -28,7 +28,7 @@ const PATCHES = Object.freeze({
   '@expo/bunyan@4.0.1': Object.freeze({ uuid: '11.1.1' }),
   '@expo/rudder-sdk-node@1.1.1': Object.freeze({ uuid: '11.1.1' }),
   'xcode@3.0.1': Object.freeze({ uuid: '11.1.1' }),
-  'tar@7.5.19': '7.5.24',
+  'tar@7.5.19': '8.1.0',
 });
 
 export function createCandidateManifest(input) {

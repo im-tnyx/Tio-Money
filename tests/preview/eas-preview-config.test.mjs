@@ -133,7 +133,8 @@ test('EAS publishing workflow is manual, owner-gated, nonproduction and isolated
   assert.doesNotMatch(text, /uses: actions\/(?:checkout|setup-node)@v[0-9]/);
   assert.ok(text.includes('EAS_CLI_VERSION: "27.4.1"'));
   assert.ok(text.includes('--registry=https://registry.npmjs.org'));
-  assert.ok(text.includes('eas="$RUNNER_TEMP/tio-money-verified-eas-cli/node_modules/.bin/eas"'));
+  assert.ok(text.includes('eas="$RUNNER_TEMP/tio-money-verified-eas-cli/verified-eas.cjs"'));
+  assert.ok(text.includes('git show "${GITHUB_SHA}:.github/preview-eas-cli/verified-eas.cjs"'));
   assert.match(text, /npm ci --prefix/);
   assert.ok(text.includes('cp .github/preview-eas-cli/package-lock.json'));
   assert.doesNotMatch(text, /npm install --prefix/);

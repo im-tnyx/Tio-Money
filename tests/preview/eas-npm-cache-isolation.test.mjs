@@ -63,8 +63,18 @@ if [[ "$*" == *--prefix* ]]; then
   chmod +x "$EAS_CLI_ROOT/node_modules/.bin/eas"
 fi
 `, { mode: 0o700 });
+    writeFileSync(join(dir, 'git'), `#!/bin/bash
+if [[ "$1" == ls-tree ]]; then
+  printf '100644 blob %040d\\t.github/preview-eas-cli/verified-eas.cjs\\n' 0
+elif [[ "$1" == show ]]; then
+  printf '#!/bin/bash\\nexit 0\\n'
+else
+  exit 2
+fi
+`, { mode: 0o700 });
     const env = { ...process.env, PATH: dir + ':' + process.env.PATH, RUNNER_TEMP: temp,
       EAS_CLI_ROOT: isolated, EAS_CLI_VERSION: '27.4.1', NPM_CONFIG_CACHE: initial,
+      GITHUB_SHA: 'a'.repeat(40),
       GITHUB_ENV: join(dir, 'github-env'), GITHUB_OUTPUT: join(dir, 'github-output'), TRACE: trace };
     const execute = (command, overrides = {}) => spawnSync('bash', ['-c', command], {
       cwd: dir, env: { ...env, ...overrides }, encoding: 'utf8',
@@ -132,7 +142,8 @@ test('the verified publisher root cache reaches downstream EAS subprocesses', ()
   assert.equal(readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'cache_path=' + applicationCache + '\n');
   assert.notEqual(applicationCache, verificationCache);
 
-  writeFileSync(join(env.EAS_CLI_ROOT, 'node_modules/.bin/eas'), `#!/bin/bash
+  rmSync(join(env.EAS_CLI_ROOT, 'verified-eas.cjs'));
+  writeFileSync(join(env.EAS_CLI_ROOT, 'verified-eas.cjs'), `#!/bin/bash
 set -eu
 printf 'child|%s|%s\\n' "$1" "$(npm config get cache)" >> "$TRACE"
 `, { mode: 0o700 });
