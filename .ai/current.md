@@ -1,3 +1,7 @@
+## 2026-12-04 — approved native policy and isolated fixture source
+
+Codex implements the [owner-approved policy](https://github.com/im-tnyx/Tio-Money/issues/92#issuecomment-7401675156) on existing PR #138 from 047c5f55f753bebfc63743b7fce043941c2b1bb8. Native attribution evaluates current candidate identities independently of procedural merge authorization. The isolated fixture executable, deterministic renderer and artifact are described in [Native governance](../docs/security/NATIVE-GOVERNANCE.md). Offline regression, lint and read-only live fixture evaluation passed. Exact-source review and published HEAD are recorded in RFC #92. No deployment, credentials, rules, journal, merges or activation changed. P1 remains OPEN until independent acceptance; production/app-development HOLD.
+
 ## 2026-12-03 — PR #138 independent-review regression follow-up
 
 An independent source reviewer found a P2 coverage gap in fresh GitHub Date/Age parsing. A focused HTTP-response regression now covers the API root, accepted Date and rejection of cached, invalid and absent Date headers; the governance suite passes 98 tests locally. Exact-HEAD hosted review remains pending. The original expiry P1 and historical actor-path evidence remain unresolved; production and app-development HOLD continue.

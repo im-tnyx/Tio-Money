@@ -778,7 +778,8 @@ def prepare_merge_request(api, release, number, message):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    renderer = sub.add_parser("render")
+    renderer = sub.add_parser("legacy-render", help="Historical receipt publisher reproduction only")
+    sub.add_parser("render", help="Disabled after owner policy redesign")
     renderer.add_argument("--manifest", type=Path, required=True)
     sub.add_parser("dispatch")
     for command in ("preflight", "prepare-merge-request"):
@@ -787,11 +788,13 @@ def main():
         check.add_argument("--pr", type=int, required=True)
         check.add_argument("--message", type=Path, required=True)
     args = parser.parse_args()
+    if args.command == "render":
+        parser.error("Receipt publisher rendering is retired; use render_fixture133.py for the isolated fixture")
     if args.command == "dispatch":
         dispatch(guard.GitHub(os.environ.get("GH_TOKEN")))
     else:
         manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
-        if args.command == "render":
+        if args.command == "legacy-render":
             sys.stdout.write(render(manifest))
         else:
             with args.message.open(encoding="utf-8", newline="") as message:
