@@ -41,13 +41,18 @@ Gate 3 covers credential-free review. Repository settings, secret placement, boo
 
 Commit eligibility checks the exact SHA and raw author and committer names and emails across REST and GraphQL, alongside linked numeric accounts, noreply attribution and signature evidence. Conflicting or unresolved claims, known AI identities such as Grok and xAI Grok, and explicit alternate AI credits fail closed. Match tool identities and explicit credit lines as complete labels. A bare human name such as Claude or prose mentioning a tool remains eligible when the other evidence passes. GitHub `web-flow` requires platform signature evidence. Unsigned commits remain eligible with consistent evidence. Association with a GitHub account cannot authenticate who created an unsigned commit or establish authorization to merge it.
 
-## Release and credentials
+## Release and credentials (historical receipt publisher)
+
+This section preserves the historical implementation and immutable publisher
+evidence. The approved replacement policy and preparation-only fixture are in
+[Native governance](NATIVE-GOVERNANCE.md). Do not deploy this historical render
+as the native publisher; live v2 remains unchanged pending separate authority.
 
 Review an owner-controlled manifest with `tag` (`attribution-publisher-vN`), `epoch`, `dispatcher_blob` (protected workflow blob SHA), `audit_anchor` (reviewed cutover base), numeric `installation_id`, and `mode` (`shadow` or `enforced`). Keep the cutover anchor across ordinary upgrades. An unresolved audit gap holds merges.
 
 ```bash
 python3 -m unittest discover -s tests/governance -v
-python3 -I -S scripts/security/attribution_publisher.py render --manifest /path/to/reviewed-manifest.json > /path/to/reviewed-publisher.yml
+python3 -I -S scripts/security/attribution_publisher.py legacy-render --manifest /path/to/reviewed-manifest.json > /path/to/reviewed-publisher.yml
 ```
 
 Compare two renders byte for byte. Review embedded source against the implementation commit. The release tag tree contains one regular file at `.github/workflows/commit-attribution-publisher.yml`. Before provisioning, verify the lightweight tag, exact create/update/delete restrictions with an empty bypass list, and a versioned environment restricted to that exact tag with administrator deployment bypass disabled and zero required reviewers. Only that publisher step receives `ATTRIBUTION_APP_PEM`. The token is short-lived, Money scoped, with Checks write and Metadata read. GitHub App permission covers multiple check names. Reviewed publisher code fixes the context. The raw key retains authority across the App's installations.

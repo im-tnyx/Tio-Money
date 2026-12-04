@@ -42,9 +42,15 @@ def evaluate(api):
     guard.require((facts["head"], facts["base"], facts["candidate"], facts["head_ref"]) ==
                   (HEAD, BASE, MERGE, HEAD_REF), "fixture-changed")
     # With no test-merge verdict, GitHub uses the head verdict. Refuse precedence changes.
-    checks, _ = api.pages(f"commits/{MERGE}/check-runs", key="check_runs", params={"filter": "all"})
+    checks, envelopes = api.pages(f"commits/{MERGE}/check-runs", key="check_runs", params={"filter": "all"})
+    guard.require(all(p["total_count"] == len(checks) for p in envelopes), "incomplete-candidate-checks")
     statuses, _ = api.pages(f"commits/{MERGE}/statuses")
     guard.require(not checks and not statuses, "candidate-check-precedence-changed")
+    others, _ = api.pages("pulls", params={"state": "open"})
+    guard.require(api.get("branches/main")["commit"]["sha"] != HEAD, "production-sha-alias")
+    guard.require(all(p["number"] == 133 or
+                      (p["head"]["sha"] != HEAD and p.get("merge_commit_sha") != HEAD)
+                      for p in others), "other-pr-sha-alias")
     rows, pages = api.pages(f"commits/{HEAD}/check-runs", key="check_runs", params={"filter": "all"})
     guard.require(all(p["total_count"] == len(rows) for p in pages), "incomplete-check-list")
     proof = []
@@ -57,6 +63,14 @@ def evaluate(api):
         job = api.get(f"actions/jobs/{check['id']}")
         run = api.get(f"actions/runs/{job['run_id']}")
         registered = api.get("actions/workflows/" + path.rsplit("/", 1)[1])
+        associated = run.get("pull_requests", [])
+        guard.require(len(associated) == 1 and associated[0]["number"] == 133
+                      and associated[0]["base"]["sha"] == BASE
+                      and associated[0]["base"]["ref"] == TARGET
+                      and associated[0]["head"]["sha"] == HEAD
+                      and associated[0]["head"]["ref"] == HEAD_REF
+                      and all(associated[0][side]["repo"]["id"] == guard.REPOSITORY_ID
+                              for side in ("base", "head")), "ci-pr-binding-mismatch")
         guard.require(job["id"] == check["id"] and job["name"] == name
                       and job["head_sha"] == HEAD and job["status"] == "completed"
                       and job["conclusion"] == "success" and run["head_sha"] == HEAD

@@ -46,7 +46,10 @@ identities equal to 271889561.
 Admission holds no App key. The publication job uses an isolated exact-tag
 environment and revalidates before acquiring the token. The token has repository
 checks:write; GitHub cannot scope it to a ref. Reviewed code restricts writes to
-this head/check. No PR code is executed. The check is created as failure, changed
+this head/check. Checks attach to a SHA, not a PR or ref. The other-PR and main
+SHA-alias refusal is a point-in-time check, not atomic isolation. Retain the
+production no-bypass HOLD and prohibit fixture SHA reuse throughout acceptance.
+No PR code is executed. The check is created as failure, changed
 to success after revalidation, read back with App identity, and failed after a
 60-second observation. The token is revoked. A green required check can make the
 fixture technically mergeable. A human squash requires separate permission.

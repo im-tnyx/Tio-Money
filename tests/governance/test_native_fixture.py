@@ -20,7 +20,7 @@ FACTS = {"pr": 133, "head": fixture.HEAD, "base": fixture.BASE,
 def fixture_api():
     api = Mock()
     rows = []
-    values = {}
+    values = {"branches/main": {"commit": {"sha": "a" * 40}}}
     for index, (name, path) in enumerate(fixture.CI.items(), 10):
         rows.append({"name": name, "app": {"id": g.GITHUB_ACTIONS_ID}, "id": index,
                      "head_sha": fixture.HEAD, "status": "completed", "conclusion": "success"})
@@ -28,7 +28,8 @@ def fixture_api():
         values[f"actions/runs/{index + 10}"] = {
             "id": index + 10, "head_sha": fixture.HEAD, "event": "pull_request", "run_attempt": 1,
             "status": "completed", "conclusion": "success", "path": path, "workflow_id": index,
-            "repository": {"id": g.REPOSITORY_ID}, "head_repository": {"id": g.REPOSITORY_ID}}
+            "repository": {"id": g.REPOSITORY_ID}, "head_repository": {"id": g.REPOSITORY_ID},
+            "pull_requests": [{"number": 133, "base": {"sha": fixture.BASE, "ref": fixture.TARGET, "repo": {"id": g.REPOSITORY_ID}}, "head": {"sha": fixture.HEAD, "ref": fixture.HEAD_REF, "repo": {"id": g.REPOSITORY_ID}}}]}
         values["actions/workflows/" + path.rsplit("/", 1)[1]] = {"id": index}
     api.get.side_effect = lambda key: copy.deepcopy(values[key])
     api.pages.side_effect = lambda path, **kw: (copy.deepcopy(rows), [{"total_count": len(rows)}]) if fixture.HEAD in path else ([], [])
@@ -42,14 +43,54 @@ class NativeFixtureTests(unittest.TestCase):
             with self.assertRaises(g.EvidenceError): fixture.context(api)
         api.get.assert_not_called()
 
+    def test_context_accepts_only_exact_immutable_workflow_tree(self):
+        sha = "a" * 40
+        env = {"GITHUB_REPOSITORY_ID": str(g.REPOSITORY_ID), "GITHUB_EVENT_NAME": "workflow_dispatch",
+               "GITHUB_RUN_ATTEMPT": "1", "GITHUB_REF": "refs/tags/" + fixture.TAG,
+               "GITHUB_ACTOR_ID": str(g.OWNER_ID), "GITHUB_TRIGGERING_ACTOR": "im-tnyx", "FIXTURE_PR": "133",
+               "GITHUB_WORKFLOW_REF": g.REPOSITORY + "/" + fixture.WORKFLOW + "@refs/tags/" + fixture.TAG,
+               "GITHUB_SHA": sha, "GITHUB_WORKFLOW_SHA": sha}
+        for mutation in ("pass", "tag", "extra-file", "truncated", "mode", "actor", "attempt", "workflow-sha"):
+            api = Mock()
+            tag = {"object": {"type": "commit", "sha": sha}}
+            tree = {"truncated": False, "tree": [{"path": fixture.WORKFLOW, "mode": "100644", "type": "blob"}]}
+            current = dict(env)
+            if mutation == "tag": tag["object"]["sha"] = "b" * 40
+            if mutation == "extra-file": tree["tree"].append({"path": "other", "mode": "100644", "type": "blob"})
+            if mutation == "truncated": tree["truncated"] = True
+            if mutation == "mode": tree["tree"][0]["mode"] = "120000"
+            if mutation == "actor": current["GITHUB_ACTOR_ID"] = "99"
+            if mutation == "attempt": current["GITHUB_RUN_ATTEMPT"] = "2"
+            if mutation == "workflow-sha": current["GITHUB_WORKFLOW_SHA"] = "b" * 40
+            api.get.side_effect = [tag, tree]
+            with self.subTest(mutation=mutation), patch.dict(os.environ, current, clear=True), patch.object(g, "tree_at", return_value="c" * 40):
+                if mutation == "pass": fixture.context(api)
+                else:
+                    with self.assertRaises(g.EvidenceError): fixture.context(api)
+
     def test_incomplete_check_inventory_rejects(self):
         api, rows, _ = fixture_api()
         api.pages.side_effect = lambda path, **kw: (rows, [{"total_count": 99}]) if fixture.HEAD in path else ([], [])
         with patch.object(native, "candidate", return_value=FACTS), self.assertRaises(g.EvidenceError):
             fixture.evaluate(api)
 
+    def test_candidate_inventory_and_sha_aliases_reject(self):
+        for mutation in ("incomplete-merge", "main-alias", "other-head", "other-merge"):
+            api, rows, values = fixture_api()
+            if mutation == "main-alias": values["branches/main"]["commit"]["sha"] = fixture.HEAD
+            def pages(path, **kwargs):
+                if path == "pulls":
+                    return ([{"number": 99, "head": {"sha": fixture.HEAD if mutation == "other-head" else "b" * 40},
+                              "merge_commit_sha": fixture.HEAD if mutation == "other-merge" else "c" * 40}], [])
+                if fixture.MERGE in path and mutation == "incomplete-merge":
+                    return ([], [{"total_count": 1}])
+                return (rows, [{"total_count": len(rows)}]) if fixture.HEAD in path else ([], [])
+            api.pages.side_effect = pages
+            with self.subTest(mutation=mutation), patch.object(native, "candidate", return_value=FACTS), self.assertRaises(g.EvidenceError):
+                fixture.evaluate(api)
+
     def test_positive_and_untrusted_ci_fail_closed(self):
-        for mutation in ("pass", "app", "failed", "skip", "path", "attempt", "fork", "duplicate"):
+        for mutation in ("pass", "app", "failed", "skip", "path", "attempt", "fork", "duplicate", "pr-binding"):
             api, rows, values = fixture_api()
             if mutation == "app": rows[0]["app"]["id"] = 999
             if mutation == "failed": rows[0]["conclusion"] = "failure"
@@ -57,6 +98,7 @@ class NativeFixtureTests(unittest.TestCase):
             if mutation == "path": values["actions/runs/20"]["path"] = ".github/workflows/untrusted.yml"
             if mutation == "attempt": values["actions/runs/20"]["run_attempt"] = 2
             if mutation == "fork": values["actions/runs/20"]["head_repository"]["id"] = 5
+            if mutation == "pr-binding": values["actions/runs/20"]["pull_requests"][0]["number"] = 132
             if mutation == "duplicate": rows.append(copy.deepcopy(rows[0]))
             with self.subTest(mutation=mutation), patch.object(native, "candidate", return_value=FACTS), patch.dict(os.environ, {"SOURCE_RUN": "20"}):
                 if mutation == "pass":
