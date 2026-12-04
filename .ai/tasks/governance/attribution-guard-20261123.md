@@ -1,5 +1,15 @@
 # TM-GOV-ATTR-20261123-001 — Strict commit identity and attribution
 
+## 2026-12-03 — independent-review regression follow-up on PR #138
+
+Existing Draft PR #138 branch `fix/rfc92-revocation-reconciliation-20261202`, verified parent HEAD `f3ae47760209c7eb10232ba8768cacb710946e08`. Codex implements a focused test-only disposition of the independent reviewer's P2 gap: exercise the real HTTP `Date`/`Age` response path, trusted API root, and cache/missing/invalid date rejection. `python3 -m unittest discover -s tests/governance` passed 98 tests locally; exact-HEAD CI and re-review are pending publication. No issuer/guard policy, publisher source or workflow is changed. Original protected-path receipt-expiry P1 remains OPEN, and actor-path evidence remains unavailable with Rule Insights API HTTP 403. Production and app-development HOLD continue; no merge or activation is authorized.
+
+## 2026-12-02 — Gate 6C.2 source-only remediation draft
+
+Technical PROCEED and Codex assignment: [RFC #92 Gate 6C.2](https://github.com/im-tnyx/Tio-Money/issues/92#issuecomment-7334024020). Branch `fix/rfc92-revocation-reconciliation-20261202` begins at verified stacked #135 HEAD `8916ae18e035b62a4ebff76d43ba11d6871aafbd`; #134 fixes remain in ancestry. Main was `6e4f226117e08a72a2e3049ca622b49c0df6257f`. Actual model: `gpt-6.2-sol`. This is source preparation under production HOLD, with no live journal migration, dispatch, release, settings, credential, merge, or activation action. Original expiry P1 stays OPEN; actor-path diagnosis remains separate and unresolved.
+
+Candidate paths: `scripts/security/attribution_guard.py`, `scripts/security/attribution_publisher.py`, `.github/workflows/commit-attribution-guard.yml`, `tests/governance/test_attribution_guard.py`, `tests/governance/test_attribution_publisher.py`, `docs/security/COMMIT-ATTRIBUTION-GUARD.md`, this task record, and `.ai/current.md`. Review exact published HEAD and findings before further authority. Source tests and lint evidence are recorded in the draft PR; independent review disposition is DEFERRED until requested and returned.
+
 ## 2026-11-30 — Publisher admission remediation
 
 - **Assignment and authority:** Codex, branch `fix/rfc92-publisher-admission-20261130`, verified base `6e4f226117e08a72a2e3049ca622b49c0df6257f`. [Bounded remediation discussion and PROCEED](https://github.com/im-tnyx/Tio-Money/pull/127#issuecomment-7276856384) records the agent-transcribed current owner request and scope. Current agent Codex; model `UNKNOWN_NOT_VERIFIED`. Previous verified implementation agent Codex per the existing task record.
@@ -26,3 +36,20 @@ D1-A/B/C govern identity evidence. D2 preserves the existing App and owner custo
 Credential-free acceptance uses the local governance regressions, workflow lint including the rendered release, and Git history and link checks. The draft PR records the exact review HEAD and CI. Key provisioning, settings, merges and activation have separate authority.
 
 Gate 4 remediation covers the trusted dependency and Python import closure, dispatch after successful main audit, authoritative release admission, first-parent audit continuity, and conflicting raw attribution evidence. The publisher journal tracks removed candidates and uncertain check writes. [Draft PR #127](https://github.com/im-tnyx/Tio-Money/pull/127)
+
+## Execution-mode completion work — 2026-12-02
+
+[Technical PROCEED](https://github.com/im-tnyx/Tio-Money/issues/92#issuecomment-7353051000) continues existing #138, preserving #134/#135 ancestry. Codex strengthened the malformed-owner-revocation test through `run_release`, with real revocation parsing/persistence and publication orchestration; malformed candidate failure is reconciled before an unrelated new success. No new security policy or runtime source change is inferred from the test improvement. All 97 offline governance tests PASS. The five source findings on #138 were checked against actual code/regressions; original #127 receipt-expiry remains OPEN. Independent review SKIPPED for this increment (optional), not fabricated as an approval.
+
+[Acceptance and protected merge/cleanup sequence](../../../docs/security/GOVERNANCE-ACCEPTANCE.md) records live ruleset IDs/targets, release-control SHA, existing App-owned v1 journal, source/deployment distinction, exact dependency order and deferred irreversible actions. Live read-back confirms the no-bypass main merge hold and incumbent/actor/attribution layers. Rule-suite history returns HTTP 403, so historical actor acceptance is not claimed. Existing v2 publisher does not inherit draft changes. `migrate_journal_v2` is a source helper, not a deployed migration path; live acceptance is incomplete.
+
+A local candidate v3 render uses the existing App installation and audit anchor, with the exact dispatcher blob. Two renders matched byte for byte; SHA-256 `c8fecda7a9696eab0f4aa8b982e3fcba2755ee43670038d3998296bcd4a74ea3`. Verified actionlint v1.7.11 passes the dispatcher and rendered publisher. No tag/environment/secret/release-control change, migration, dispatch, merge, deletion or HOLD release performed. Do not treat this proposed manifest as active or owner-approved. See the runbook for concrete external prerequisites.
+
+## 2026-12-04 — approved native policy and isolated fixture source
+
+Codex implements the [owner-approved policy](https://github.com/im-tnyx/Tio-Money/issues/92#issuecomment-7401675156) on existing PR #138 from 047c5f55f753bebfc63743b7fce043941c2b1bb8. Native attribution evaluates current candidate identities independently of procedural merge authorization. The isolated fixture executable, deterministic renderer and artifact are described in [Native governance](../../../docs/security/NATIVE-GOVERNANCE.md). Offline regression, lint and read-only live fixture evaluation passed. Exact-source review and published HEAD are recorded in RFC #92. No deployment, credentials, rules, journal, merges or activation changed. P1 remains OPEN until independent acceptance; production/app-development HOLD.
+
+
+### Native fixture review corrections — 2026-12-04
+
+The source now binds both CI runs to PR 133 with exact base/head refs, SHAs and repository IDs; rejects incomplete synthetic-check inventory and current SHA aliases on main/other PRs. Regression coverage includes trusted dispatch/tree admission and negative alias/inventory cases. The independent review is recorded against the final published HEAD in RFC #92 and PR #138. GitHub checks are SHA-scoped and retirement after 60 seconds is best effort: runner/network loss requires an authorized recovery operator, with production HOLD and no fixture SHA reuse retained. Deployment is not authorized. The earlier source HEAD 8ea82390b3c3eb35aee2f798e0e3b57298477ec0 passed branch attribution/signal but static run 47270032519 failed Expo patch alignment (58.1.0/58.0.33); accepted separate PR #140 owns that dependency correction and remains untouched. No all-CI-pass claim.

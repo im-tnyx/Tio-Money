@@ -3,11 +3,13 @@
 import argparse
 import base64
 import hashlib
+from email.utils import parsedate_to_datetime
 import json
 import os
 import re
 import subprocess
 import sys
+import time
 import unicodedata
 from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
@@ -18,6 +20,8 @@ REPOSITORY = "im-tnyx/Tio-Money"
 REPOSITORY_ID = 1462654174
 OWNER_ID = 271889561
 BASELINE = "6077e0d8d210060c020319066f021aab23eb3ff1"
+REVOCATION_CONTEXT = "Attribution / receipt revocation"
+APP_ID = 5032971
 GITHUB_ACTIONS_ID = 15368
 AUDIT_WORKFLOW = ".github/workflows/commit-attribution-main-audit.yml"
 AUDIT_CONTEXT = "Attribution / main audit"
@@ -33,6 +37,7 @@ SHA = re.compile(r"[0-9a-f]{40}\Z")
 LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,99}\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 RECEIPT = re.compile(r"<!-- rfc92-merge-authority:v1\n([^\n]{1,4096})\n-->\Z")
+REVOCATION = re.compile(r"<!-- rfc92-revoke-authority:v1\n([^\n]{1,4096})\n-->\Z")
 # Keep the incumbent matcher's behavior under regression tests.
 COAUTHOR = re.compile(r"^\s*co[\s_-]*authored[\s_-]*by\s*:", re.IGNORECASE | re.MULTILINE)
 MODEL_VERSION = r"[0-9]+(?:\.[0-9]+)*(?:[ -]+(?:mini|fast|preview|thinking|sonnet|opus|haiku|pro|flash|ultra))?"
@@ -195,6 +200,7 @@ class GitHub:
         require(isinstance(token, str) and bool(token), "missing-github-token")
         self.token = token
         self.opener = build_opener(NoRedirect)
+        self.last_server_time = None
 
     def request(self, method, path, data=None):
         require(path.startswith("/") and not path.startswith("//"), "invalid-api-path")
@@ -207,12 +213,21 @@ class GitHub:
                 "Content-Type": "application/json",
                 "X-GitHub-Api-Version": "2022-11-28",
                 "User-Agent": "Tio-Money-Attribution-Guard",
+                "Cache-Control": "no-cache",
             },
         )
         try:
             with self.opener.open(request, timeout=20) as response:
                 body = response.read(16 * 1024 * 1024 + 1)
                 require(len(body) <= 16 * 1024 * 1024, "api-response-too-large")
+                date = response.headers.get("Date")
+                require(response.headers.get("Age") in (None, "0"), "cached-server-time")
+                try:
+                    stamp = parsedate_to_datetime(date)
+                except (TypeError, ValueError):
+                    raise EvidenceError("invalid-server-time") from None
+                require(stamp.tzinfo is not None, "invalid-server-time")
+                self.last_server_time = stamp.astimezone(timezone.utc)
                 return (json.loads(body) if body else None), response.headers.get("Link", "")
         except HTTPError as exc:
             raise EvidenceError(f"github-http-{exc.code}") from None
@@ -455,9 +470,34 @@ def merge_receipt(api, pr, expected, when):
     """Verify an exact, unedited owner-issued merge authorization by GitHub identity."""
     comments, _ = api.pages(f"issues/{positive(pr)}/comments")
     matching = []
+    revocations = []
     for comment in comments:
         owner = comment.get("user") or {}
         if owner.get("id") != OWNER_ID or not human(owner):
+            continue
+        body = comment.get("body") or ""
+        if body.startswith("<!-- rfc92-revoke-authority:v1"):
+            created_revocation = utc(comment.get("created_at"))
+            if created_revocation > when:
+                continue  # Historical audit must ignore authority changes after merge.
+            if comment.get("updated_at") != comment.get("created_at"):
+                continue  # Only an unedited comment can introduce a revocation.
+            match_revocation = REVOCATION.fullmatch(body)
+            require(match_revocation is not None and comment.get("performed_via_github_app") is None,
+                    "malformed-owner-revocation")
+            try:
+                revoked = json.loads(match_revocation[1], object_pairs_hook=unique_object)
+            except (ValueError, EvidenceError):
+                raise EvidenceError("malformed-owner-revocation") from None
+            require(isinstance(revoked, dict) and set(revoked) == {
+                "repo", "pr", "receipt_id", "receipt_sha256", "epoch",
+            } and revoked["repo"] == REPOSITORY_ID and revoked["pr"] == pr
+                    and type(revoked["receipt_id"]) is int and revoked["receipt_id"] > 0
+                    and isinstance(revoked["receipt_sha256"], str)
+                    and DIGEST.fullmatch(revoked["receipt_sha256"])
+                    and isinstance(revoked["epoch"], str) and EPOCH.fullmatch(revoked["epoch"]),
+                    "malformed-owner-revocation")
+            revocations.append((positive(comment.get("id")), revoked, created_revocation))
             continue
         match = RECEIPT.fullmatch(comment.get("body") or "")
         if not match or comment.get("performed_via_github_app") is not None:
@@ -480,9 +520,93 @@ def merge_receipt(api, pr, expected, when):
             and type(record.get("actor")) is int and record["actor"] > 0
             and DIGEST.fullmatch(str(record.get("message_sha256", "")))
         ):
-            matching.append((positive(comment.get("id")), record))
+            matching.append((positive(comment.get("id")), record, message_digest(body)))
     require(len(matching) == 1, "missing-or-ambiguous-owner-authorization")
-    return matching[0]
+    receipt_id, record, receipt_digest = matching[0]
+    persisted = revocation_tombstones(api)
+    require(not any(revoked["receipt_id"] == receipt_id and revoked["receipt_sha256"] == receipt_digest
+                    and revoked["epoch"] == record["epoch"] and created <= when
+                    for _, revoked, created in revocations), "revoked-owner-authorization")
+    require(not any(item["pr"] == pr and item["receipt_id"] == receipt_id
+                    and item["receipt_sha256"] == receipt_digest and item["epoch"] == record["epoch"]
+                    and utc(item["created_at"]) <= when for item in persisted),
+            "revoked-owner-authorization")
+    return receipt_id, record
+
+
+def revocation_tombstones(api):
+    rows, pages = api.pages(f"commits/{BASELINE}/check-runs", key="check_runs",
+                            params={"filter": "all", "check_name": REVOCATION_CONTEXT})
+    require(bool(pages) and all(page.get("total_count") == len(rows) for page in pages),
+            "incomplete-revocation-journal")
+    ids = [positive(row.get("id")) for row in rows]
+    require(len(ids) == len(set(ids)), "duplicate-revocation-journal")
+    result = []
+    for row in rows:
+        require(row.get("head_sha") == BASELINE and row.get("name") == REVOCATION_CONTEXT
+                and (row.get("app") or {}).get("id") == APP_ID
+                and row.get("status") == "completed" and row.get("conclusion") == "success",
+                "invalid-revocation-journal")
+        try:
+            item = json.loads((row.get("output") or {})["text"], object_pairs_hook=unique_object)
+        except (KeyError, TypeError, ValueError):
+            raise EvidenceError("invalid-revocation-journal") from None
+        require(isinstance(item, dict) and set(item) == {
+            "repo", "pr", "receipt_id", "receipt_sha256", "epoch", "comment_id", "created_at",
+        } and item["repo"] == REPOSITORY_ID and type(item["comment_id"]) is int
+                and item["comment_id"] > 0 and row.get("external_id") == "rfc92-revocation:" + digest(item),
+                "invalid-revocation-journal")
+        result.append(item)
+    return result
+
+
+def owner_revocations(api, pr):
+    comments, _ = api.pages(f"issues/{positive(pr)}/comments")
+    result = []
+    for comment in comments:
+        owner = comment.get("user") or {}
+        if owner.get("id") != OWNER_ID or not human(owner):
+            continue
+        body = comment.get("body") or ""
+        if not body.startswith("<!-- rfc92-revoke-authority:v1"):
+            continue
+        if comment.get("updated_at") != comment.get("created_at"):
+            continue
+        match = REVOCATION.fullmatch(body)
+        if match is None or comment.get("performed_via_github_app") is not None:
+            continue  # Candidate evaluation rejects it; do not block unrelated red writes.
+        try:
+            item = json.loads(match[1], object_pairs_hook=unique_object)
+        except (ValueError, EvidenceError):
+            continue
+        valid = isinstance(item, dict) and set(item) == {
+            "repo", "pr", "receipt_id", "receipt_sha256", "epoch",
+        } and item["repo"] == REPOSITORY_ID and item["pr"] == pr
+        if not valid or type(item["receipt_id"]) is not int or item["receipt_id"] <= 0 \
+                or not isinstance(item["receipt_sha256"], str) \
+                or not DIGEST.fullmatch(item["receipt_sha256"]) \
+                or not isinstance(item["epoch"], str) or not EPOCH.fullmatch(item["epoch"]):
+            continue
+        try:
+            entry = {**item, "comment_id": positive(comment.get("id")),
+                     "created_at": comment.get("created_at")}
+            utc(entry["created_at"])
+        except EvidenceError:
+            continue
+        result.append(entry)
+    return result
+
+
+def trusted_now(api):
+    """Return a conservative upper bound from a fresh GitHub HTTPS Date header."""
+    started = time.monotonic()
+    api.request("GET", "/rate_limit")
+    elapsed = time.monotonic() - started
+    require(0 <= elapsed <= 10, "stale-server-time")
+    stamp = getattr(api, "last_server_time", None)
+    require(isinstance(stamp, datetime) and stamp.tzinfo is not None, "missing-server-time")
+    from datetime import timedelta
+    return stamp + timedelta(seconds=elapsed + 2)
 
 
 def admin(api, actor):

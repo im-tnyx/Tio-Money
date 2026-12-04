@@ -1,3 +1,19 @@
+## 2026-12-04 — approved native policy and isolated fixture source
+
+Codex implements the [owner-approved policy](https://github.com/im-tnyx/Tio-Money/issues/92#issuecomment-7401675156) on existing PR #138 from 047c5f55f753bebfc63743b7fce043941c2b1bb8. Native attribution evaluates current candidate identities independently of procedural merge authorization. The isolated fixture executable, deterministic renderer and artifact are described in [Native governance](../docs/security/NATIVE-GOVERNANCE.md). Offline regression, lint and read-only live fixture evaluation passed. Exact-source review and published HEAD are recorded in RFC #92. No deployment, credentials, rules, journal, merges or activation changed. P1 remains OPEN until independent acceptance; production/app-development HOLD.
+
+## 2026-12-03 — PR #138 independent-review regression follow-up
+
+An independent source reviewer found a P2 coverage gap in fresh GitHub Date/Age parsing. A focused HTTP-response regression now covers the API root, accepted Date and rejection of cached, invalid and absent Date headers; the governance suite passes 98 tests locally. Exact-HEAD hosted review remains pending. The original expiry P1 and historical actor-path evidence remain unresolved; production and app-development HOLD continue.
+
+## 2026-12-02 — execution-mode governance verification
+
+Existing [#138](https://github.com/im-tnyx/Tio-Money/pull/138): 97 governance tests pass, with publisher-entry regression for malformed revocations. [Acceptance/merge/cleanup evidence](../docs/security/GOVERNANCE-ACCEPTANCE.md) distinguishes verified source and live rules from pending acceptance. Existing #140 dependency remediation continues; historical actor rule-suite access is HTTP 403. Original expiry P1, tar High and production/application-development HOLD remain.
+
+## 2026-12-02 — RFC #92 Gate 6C.2 source-only remediation
+
+Technical PROCEED and Codex assignment are recorded in [RFC #92](https://github.com/im-tnyx/Tio-Money/issues/92#issuecomment-7334024020). New branch `fix/rfc92-revocation-reconciliation-20261202` starts from stacked #135 at `8916ae18e035b62a4ebff76d43ba11d6871aafbd`, retaining #134. Receipt revocation, bounded server time, versioned journal recovery code, reconciliation and issue-comment wake-up are in credential-free draft review. Production HOLD, original expiry P1, and separate actor diagnosis remain unresolved. No live migration, dispatch, release, merge or activation is authorized.
+
 ## 2026-11-30 — RFC #92 publisher admission remediation
 
 PR [#127](https://github.com/im-tnyx/Tio-Money/pull/127) merged at main `6e4f226117e08a72a2e3049ca622b49c0df6257f`. Its three subsequent P1 review threads remain unresolved. Codex is preparing two admission fixes on `fix/rfc92-publisher-admission-20261130`: reject the deferred external-fork lane and require an actual successful dispatcher job. [Bounded remediation PROCEED](https://github.com/im-tnyx/Tio-Money/pull/127#issuecomment-7276856384) · [Task checkpoint](tasks/governance/attribution-guard-20261123.md#2026-11-30--publisher-admission-remediation)

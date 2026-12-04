@@ -1,5 +1,33 @@
 # Commit attribution guard
 
+## Gate 6C.2 source draft: revocation and recovery (production HOLD)
+
+An owner revokes one exact receipt with a PR issue comment whose entire body is
+`<!-- rfc92-revoke-authority:v1\n{"repo":1462654174,"pr":NUMBER,"receipt_id":ID,"receipt_sha256":"SHA256","epoch":"EPOCH"}\n-->`.
+The digest is SHA-256 over the UTF-8 body returned by GitHub for that receipt comment.
+The owner must post a new, unedited comment; editing an older comment into a
+revocation is not accepted and cannot backdate revocation. The genuine owner account,
+receipt ID, digest, PR, and epoch must agree. Confirmation
+requires an App-owned revocation check on the fixed baseline SHA and a version-2 journal
+reference. Posting the comment alone is not confirmation. Once acknowledged, its
+tombstone remains authoritative after comment edit or deletion. A comment deleted
+before observation has no provable tombstone; retain the main HOLD until acknowledgment.
+
+Version-2 journal migration is explicit recovery code, never normal dispatch. It
+retains the release-bound check ID, candidate inventory, and acknowledged revocation
+IDs. Missing, replaced, truncated, wrong-App, or contradictory evidence blocks new
+success. Do not migrate the live journal under this source-only gate. Migration,
+successor locked release, and hold release require separate review and authorization.
+
+Receipt validity uses a fresh GitHub HTTPS Date response with a conservative two-second
+upper bound. An eligible invocation reconciles expired or revoked candidates to failure
+before writing new success. The owner comment event only wakes the protected-main
+dispatcher; its body is not executed or accepted as authority. A lost event, API outage,
+missing key, or unconfirmed red write can leave an old GitHub green visible. Stop merges
+and handle it as an incident. Event reconciliation and fresh CLI preflight do not close
+the original protected-path receipt-expiry P1 or make publication and merge atomic.
+The actor-path diagnosis remains a separate unresolved investigation.
+
 Gate 3 covers credential-free review. Repository settings, secret placement, bootstrap merges and activation each require separate authority. [RFC #92 Gate 2B decision](https://github.com/im-tnyx/Tio-Money/issues/92#issuecomment-7259954482) · [Task record](../../.ai/tasks/governance/attribution-guard-20261123.md)
 
 ## Execution boundaries
@@ -13,13 +41,18 @@ Gate 3 covers credential-free review. Repository settings, secret placement, boo
 
 Commit eligibility checks the exact SHA and raw author and committer names and emails across REST and GraphQL, alongside linked numeric accounts, noreply attribution and signature evidence. Conflicting or unresolved claims, known AI identities such as Grok and xAI Grok, and explicit alternate AI credits fail closed. Match tool identities and explicit credit lines as complete labels. A bare human name such as Claude or prose mentioning a tool remains eligible when the other evidence passes. GitHub `web-flow` requires platform signature evidence. Unsigned commits remain eligible with consistent evidence. Association with a GitHub account cannot authenticate who created an unsigned commit or establish authorization to merge it.
 
-## Release and credentials
+## Release and credentials (historical receipt publisher)
+
+This section preserves the historical implementation and immutable publisher
+evidence. The approved replacement policy and preparation-only fixture are in
+[Native governance](NATIVE-GOVERNANCE.md). Do not deploy this historical render
+as the native publisher; live v2 remains unchanged pending separate authority.
 
 Review an owner-controlled manifest with `tag` (`attribution-publisher-vN`), `epoch`, `dispatcher_blob` (protected workflow blob SHA), `audit_anchor` (reviewed cutover base), numeric `installation_id`, and `mode` (`shadow` or `enforced`). Keep the cutover anchor across ordinary upgrades. An unresolved audit gap holds merges.
 
 ```bash
 python3 -m unittest discover -s tests/governance -v
-python3 -I -S scripts/security/attribution_publisher.py render --manifest /path/to/reviewed-manifest.json > /path/to/reviewed-publisher.yml
+python3 -I -S scripts/security/attribution_publisher.py legacy-render --manifest /path/to/reviewed-manifest.json > /path/to/reviewed-publisher.yml
 ```
 
 Compare two renders byte for byte. Review embedded source against the implementation commit. The release tag tree contains one regular file at `.github/workflows/commit-attribution-publisher.yml`. Before provisioning, verify the lightweight tag, exact create/update/delete restrictions with an empty bypass list, and a versioned environment restricted to that exact tag with administrator deployment bypass disabled and zero required reviewers. Only that publisher step receives `ATTRIBUTION_APP_PEM`. The token is short-lived, Money scoped, with Checks write and Metadata read. GitHub App permission covers multiple check names. Reviewed publisher code fixes the context. The raw key retains authority across the App's installations.

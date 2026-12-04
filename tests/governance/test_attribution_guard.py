@@ -47,6 +47,47 @@ def evidence(data, **kwargs):
 
 
 class AttributionTests(unittest.TestCase):
+    def test_github_request_binds_api_root_fresh_date_and_rejects_cache(self):
+        class Response:
+            def __init__(self, headers):
+                self.headers = headers
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def read(self, _):
+                return b'{}'
+
+        api = guard.GitHub("test-only-token")
+        good_date = "Wed, 02 Dec 2026 12:00:00 GMT"
+        with patch.object(api.opener, "open", return_value=Response({"Date": good_date})) as open_api:
+            self.assertEqual(api.request("GET", "/rate_limit"), ({}, ""))
+            self.assertEqual(open_api.call_args.args[0].full_url, "https://api.github.com/rate_limit")
+            self.assertEqual(api.last_server_time, datetime(2026, 12, 2, 12, tzinfo=timezone.utc))
+
+        for headers, error in [
+            ({"Date": good_date, "Age": "1"}, "cached-server-time"),
+            ({"Date": "invalid"}, "invalid-server-time"),
+            ({}, "invalid-server-time"),
+        ]:
+            with self.subTest(headers=headers), patch.object(api.opener, "open", return_value=Response(headers)):
+                with self.assertRaisesRegex(guard.EvidenceError, error):
+                    api.request("GET", "/rate_limit")
+
+    def test_trusted_time_requires_fresh_api_date(self):
+        api = Mock()
+        api.last_server_time = datetime(2026, 12, 2, tzinfo=timezone.utc)
+        bound = guard.trusted_now(api)
+        self.assertGreaterEqual(bound, datetime(2026, 12, 2, 0, 0, 2, tzinfo=timezone.utc))
+        self.assertLess(bound, datetime(2026, 12, 2, 0, 0, 3, tzinfo=timezone.utc))
+        api.request.assert_called_once_with("GET", "/rate_limit")
+        api.last_server_time = None
+        with self.assertRaisesRegex(guard.EvidenceError, "missing-server-time"):
+            guard.trusted_now(api)
+
     def test_unsigned_and_signed_human_identity_remain_eligible(self):
         data = commit(message="Explain why mentioning Copilot in documentation is valid prose")
         guard.verify_attribution(data, evidence(data))
@@ -306,6 +347,9 @@ class TrustedEvidenceTests(unittest.TestCase):
 
 class AuditTests(unittest.TestCase):
     def setUp(self):
+        self.tombstones = patch.object(guard, "revocation_tombstones", return_value=[])
+        self.tombstones.start()
+        self.addCleanup(self.tombstones.stop)
         self.actor = {"id": guard.OWNER_ID, "login": "im-tnyx", "type": "User"}
         self.event = {"repository": {"id": guard.REPOSITORY_ID}, "ref": "refs/heads/main",
                       "forced": False, "deleted": False, "created": False, "before": BASE, "after": HEAD}
@@ -342,6 +386,60 @@ class AuditTests(unittest.TestCase):
         api.pages.return_value = ([self.comment, dict(self.comment, id=28)], [])
         with self.assertRaisesRegex(guard.EvidenceError, "owner-authorization"):
             guard.merge_receipt(api, 7, self.record, self.when)
+
+    def test_exact_revocation_and_persisted_tombstone_block_receipt(self):
+        api = Mock()
+        revoked = {"repo": guard.REPOSITORY_ID, "pr": 7, "receipt_id": 15,
+                   "receipt_sha256": guard.message_digest(self.comment["body"]), "epoch": "v1"}
+        comment = {**self.comment, "id": 27, "body": "<!-- rfc92-revoke-authority:v1\n"
+                   + json.dumps(revoked) + "\n-->"}
+        api.pages.return_value = ([self.comment, comment], [])
+        with self.assertRaisesRegex(guard.EvidenceError, "revoked-owner-authorization"):
+            guard.merge_receipt(api, 7, self.record, self.when)
+        api.pages.return_value = ([self.comment], [])
+        with patch.object(guard, "revocation_tombstones", return_value=[{
+            **revoked, "comment_id": 27, "created_at": comment["created_at"]}]):
+            with self.assertRaisesRegex(guard.EvidenceError, "revoked-owner-authorization"):
+                guard.merge_receipt(api, 7, self.record, self.when)
+        edited = {**comment, "updated_at": "2026-11-29T12:30:00Z"}
+        api.pages.return_value = ([self.comment, edited], [])
+        self.assertEqual(guard.merge_receipt(api, 7, self.record, self.when)[0], 15)
+        self.assertEqual(guard.owner_revocations(api, 7), [])
+        with patch.object(guard, "revocation_tombstones", return_value=[{
+            **revoked, "comment_id": 27, "created_at": comment["created_at"]}]):
+            with self.assertRaisesRegex(guard.EvidenceError, "revoked-owner-authorization"):
+                guard.merge_receipt(api, 7, self.record, self.when)
+        revoked["receipt_sha256"] = "e" * 64
+        api.pages.return_value = ([self.comment, {**comment, "body": "<!-- rfc92-revoke-authority:v1\n"
+                                  + json.dumps(revoked) + "\n-->"}], [])
+        self.assertEqual(guard.merge_receipt(api, 7, self.record, self.when)[0], 15)
+
+    def test_later_malformed_revocation_does_not_retroactively_fail_audit(self):
+        later = {**self.comment, "id": 31, "created_at": "2026-11-29T12:30:00Z",
+                 "updated_at": "2026-11-29T12:30:00Z",
+                 "body": "<!-- rfc92-revoke-authority:v1\ninvalid-json\n-->"}
+        api = Mock()
+        api.pages.return_value = ([self.comment, later], [])
+        self.assertEqual(guard.merge_receipt(api, 7, self.record, self.when)[0], 15)
+        with self.assertRaisesRegex(guard.EvidenceError, "malformed-owner-revocation"):
+            guard.merge_receipt(api, 7, self.record, datetime(2026, 11, 29, 12, 31, tzinfo=timezone.utc))
+
+    def test_tombstone_integrity_rejects_wrong_app_and_digest(self):
+        self.tombstones.stop()
+        item = {"repo": guard.REPOSITORY_ID, "pr": 7, "receipt_id": 15,
+                "receipt_sha256": "e" * 64, "epoch": "v1", "comment_id": 27,
+                "created_at": "2026-11-29T11:00:00Z"}
+        row = {"id": 42, "head_sha": guard.BASELINE, "name": guard.REVOCATION_CONTEXT,
+               "app": {"id": guard.APP_ID}, "status": "completed", "conclusion": "success",
+               "external_id": "rfc92-revocation:" + guard.digest(item),
+               "output": {"text": json.dumps(item)}}
+        api = Mock()
+        api.pages.return_value = ([row], [{"total_count": 1}])
+        self.assertEqual(guard.revocation_tombstones(api), [item])
+        for change in ({"app": {"id": 1}}, {"external_id": "wrong"}):
+            api.pages.return_value = ([{**row, **change}], [{"total_count": 1}])
+            with self.assertRaisesRegex(guard.EvidenceError, "invalid-revocation-journal"):
+                guard.revocation_tombstones(api)
 
     def api(self, pr, landed=None):
         api = Mock()
